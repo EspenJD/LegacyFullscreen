@@ -53,7 +53,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .frame(minWidth: 690, minHeight: 510)
+        .frame(minWidth: 690, minHeight: 570)
         .alert("LegacyFullscreen", isPresented: Binding(get: { controller.issue != nil }, set: { if !$0 { controller.issue = nil } })) {
             Button("OK") { controller.issue = nil }
         } message: {

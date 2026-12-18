@@ -26,7 +26,7 @@ struct ApplicationsView: View {
                     Image(nsImage: app.icon).resizable().frame(width: 32, height: 32)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.name).lineLimit(1)
-                        Text(app.declared ? "Native integration" : "No integration declared")
+                        Text(app.declared ? "Integrated window" : "Native fullscreen Space")
                             .foregroundStyle(.secondary).font(.caption)
                     }
                     Spacer()
@@ -36,11 +36,12 @@ struct ApplicationsView: View {
                     )) {
                         Text("Default").tag(FullscreenPolicy.Mode?.none)
                         Divider()
-                        ForEach(FullscreenPolicy.Mode.allCases) { mode in Text(mode.label).tag(Optional(mode)) }
+                        ForEach(FullscreenPolicy.Mode.allCases.filter { app.declared || $0 != .protect }) { mode in
+                            Text(mode.label).tag(Optional(mode))
+                        }
                     }
                     .labelsHidden()
                     .fixedSize()
-                    .disabled(!app.declared && controller.policy.overrides[app.id] == nil)
                 }
                 .padding(.vertical, 3)
             }
@@ -48,6 +49,9 @@ struct ApplicationsView: View {
                 if visible.isEmpty { ContentUnavailableView.search(text: filter) }
             }
         }
-        .onAppear(perform: controller.refresh)
+        .onAppear(perform: controller.refreshApplications)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            controller.refreshApplications()
+        }
     }
 }

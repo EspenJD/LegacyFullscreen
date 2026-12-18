@@ -12,7 +12,14 @@ struct ShortcutsView: View {
                 row(.settings)
                 row(.toggle)
             }
-            Section("Integrated applications") { row(.fullscreen) }
+            Section(controller.accessibilityGranted ? "All applications" : "Integrated applications") {
+                row(.fullscreen)
+                if !controller.accessibilityGranted {
+                    LabeledContent("Shortcut in other apps") {
+                        Button("Request Accessibility…", action: controller.requestAccess)
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .onDisappear(perform: finish)

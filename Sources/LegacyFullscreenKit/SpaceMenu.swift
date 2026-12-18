@@ -2,7 +2,7 @@ import AppKit
 
 /// Per-Space backdrop only. No screen reads, image compositing or permanent system settings.
 @MainActor
-struct SpaceMenu {
+final class SpaceMenu {
     private typealias Connection = @convention(c) () -> Int32
     private typealias WindowSpaces = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
     private typealias Kind = @convention(c) (Int32, UInt64) -> Int32
@@ -26,6 +26,10 @@ struct SpaceMenu {
     private let reveal: Reveal
     private let visibility: Visibility
     private let setVisibility: SetVisibility
+    private let revealKey = "LegacyFullscreen.interruptedReveal.v1"
+    private var overrideDisplay: CGDirectDisplayID?
+    private var release: Task<Void, Never>?
+    var connectionID: Int32 { connection() }
 
     private init?() {
         guard let framework = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL) else { return nil }
@@ -69,15 +73,54 @@ struct SpaceMenu {
         return home
     }
 
+    func tileIDs(in space: UInt64) -> [UInt64]? {
+        let cid = connection()
+        guard kind(cid, space) == 4,
+              let list = tiles(cid, space)?.takeRetainedValue() as? [NSNumber] else { return nil }
+        return list.map(\.uint64Value)
+    }
+
+    func isOnDesktop(_ window: CGWindowID) -> Bool {
+        let cid = connection()
+        let ids = [NSNumber(value: window)] as CFArray
+        guard let homes = spaces(cid, 7, ids)?.takeRetainedValue() as? [NSNumber] else { return false }
+        return homes.contains { kind(cid, $0.uint64Value) == 0 }
+    }
+
+    /// The visibility override can outlive the process, even across Space changes.
+    /// Only undo an override we started on the built-in panel.
+    func recoverInterruptedReveal() {
+        guard overrideDisplay == nil,
+              let saved = UserDefaults.standard.object(forKey: revealKey) as? NSNumber else { return }
+        let display = saved.uint32Value
+        if CGDisplayIsBuiltin(display) != 0, visibility(connection(), display) == 1 {
+            setVisibility(connection(), display, 0)
+        }
+        UserDefaults.standard.removeObject(forKey: revealKey)
+    }
+
     func beginReveal(on display: CGDirectDisplayID) -> Bool {
-        guard visibility(connection(), display) == 0 else { return false }
+        guard overrideDisplay == nil, visibility(connection(), display) == 0 else { return false }
+        overrideDisplay = display
+        UserDefaults.standard.set(Int(display), forKey: revealKey)
         setVisibility(connection(), display, 1)
+        // Hand off to AppKit as soon as the real menu has finished sliding in.
+        // A stationary pointer can keep it open without a display-wide override.
+        release = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            self?.endReveal(on: display)
+        }
         return true
     }
 
     func endReveal(on display: CGDirectDisplayID) {
+        guard overrideDisplay == display else { return }
+        release?.cancel()
+        release = nil
         let connection = connection()
         if visibility(connection, display) == 1 { setVisibility(connection, display, 0) }
+        overrideDisplay = nil
+        UserDefaults.standard.removeObject(forKey: revealKey)
     }
 
     func revealAmount(in space: UInt64) -> Double { reveal(space) }

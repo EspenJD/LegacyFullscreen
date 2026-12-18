@@ -2,33 +2,43 @@
 
 ## What was measured
 
-Tested on 2026-12-18 with macOS 27.3 (26C60), Apple silicon, one notched built-in panel and the Dock at the bottom. The logical frame was 1512 × 982 pt at 2× scale. The camera inset was 32 pt. AppKit reserved 33 pt in ordinary fullscreen. Use the actual frame difference for layout and the camera inset for controls.
+Tests ran on 2026-12-18 on macOS 27.3 (26C60), Apple silicon, one built-in notched panel and the Dock at the bottom. The screen measured 1512 × 982 pt at 2× scale. The camera inset measured 32 pt. Ordinary AppKit fullscreen reserved 33 pt. The controller measures the actual gap on entry.
 
-| Test | Content size | Top gap | Control inset in Preview |
+| Window | Native frame | Top gap | Independent check |
 | --- | --- | --- | --- |
-| Plain NSWindow | 1512 × 949 pt | 33 pt | 0 pt |
-| Behind camera | 1512 × 982 pt | 0 pt | 0 pt |
-| Protect controls | 1512 × 982 pt | 0 pt | 32 pt |
-| System fullscreen | 1512 × 949 pt | 33 pt | 0 pt |
+| Stock NSWindow, controller off | 1512 × 949 pt | 33 pt | Content height 949 pt |
+| Stock NSWindow, controller on | 1512 × 982 pt | 0 pt | Content height 982 pt, top stripe visible |
+| TextEdit | 1512 × 982 pt | 0 pt | Document visible beside the camera |
+| Preview | 1512 × 982 pt | 0 pt | First row of a panel-sized image visible |
+| QuickTime Player | 1512 × 982 pt | 0 pt | First row of a panel-sized video visible |
+| Visual Studio Code | 1512 × 982 pt | 0 pt | Electron window frame in WindowServer |
+| Integrated Preview, Protect controls | 1512 × 982 pt | 0 pt | Content safe-area inset 32 pt |
 
-The green button entered a fullscreen Space with a single tile. Both Space and tile covered the panel in every case. In the integrated case the actual AppKit content view filled the panel too. A screenshot of the top edge showed the calibration ruler's first row. The display was outside safe-aperture compatibility mode. Exiting restored the exact pre-entry frame.
+Each ordinary app entered its own native fullscreen Space with its green button and returned to the exact original window frame on exit. The separate executable in [Verification](../Verification/StockWindow.swift) uses an unmodified NSWindow, no kit and no integration key. It checks AppKit's fullscreen flag, window frame, content bounds, original display frame, scale, camera inset and restored frame. WindowServer checks on the separate application fixture also confirmed camera compatibility scaling was off.
 
-The controller and Preview ran as separate processes. A global shortcut changed the live Preview frame from 982 to 949 pt and back without changing the Space identifier. Quitting the controller and relaunching it had the same effect. The built-in test window and the controller's SwiftUI Settings window both passed fullscreen restoration across launches. Tests covered both native window animation preferences. AppKit still owns the Space transition.
+## How the controller works
 
-## Why an app has to participate
+The controller responds to [Space changes](https://developer.apple.com/documentation/appkit/nsworkspace/activespacedidchangenotification), app activation, display changes, wake and policy changes. It resolves private SkyLight functions on its own connection to WindowServer. A short, bounded series of checks allows AppKit to finish its transition. There is no idle window polling.
 
-Apple describes the default safe-area behavior in [NSScreen.safeAreaInsets](https://developer.apple.com/documentation/appkit/nsscreen/safeareainsets). On this build AppKit decides whether to reserve menu space inside the window's process. Its fullscreen content controller asks the Space for the notch frame. The visible tile calculation then removes the revealed menu height.
+1. Match the unmirrored built-in display by identifier, [safe area](https://developer.apple.com/documentation/appkit/nsscreen/safeareainsets) and the two regions beside the camera.
+2. Find the native fullscreen parent Space (type 4), its single tile (type 5), owner process and matching window. Read only geometry for the specified window. Require an unmodified tile, no existing top reservation, a full-width window aligned to the bottom and a gap consistent with the menu and camera heights.
+3. Ask `SLSSpaceSetEdgeReservation` to adjust only the top edge of the parent by the negative measured gap. On this panel the resulting tile runs from y = −33 to y = 982. AppKit applies its usual 33 pt inset and draws the app's own window from y = 0 to y = 982.
+4. Clear the hidden menu backdrop for that Space using `SLSTransactionSetMenuBarSystemOverrideAlpha`. Confirm both the tile and the actual window cover the expected rectangles. If the app rejects the new geometry, restore the reservation and stop trying on that Space.
+5. When the real menu is shown, restore the normal tile so AppKit places the title bar and traffic lights below the menu. Content can reflow while the controls are visible. Reapply the measured reservation after retraction. The brief visibility override hands control back to macOS after 220 ms or earlier if the pointer leaves.
+6. On disable, exclusion or quit, release the owned reservation and restore the backdrop. On restart, reconcile any outstanding records against current Space identifiers, UUIDs, tiles and windows. Discard records for vanished Spaces. A separate record tracks a menu reveal that could outlive the process.
 
-I tested these requests against a plain window owned by the test app.
+An Accessibility resize alone reported success and left the 33 pt gap intact, including in a run with 64 requests during entry. Changing the proposed content size, forcing a late frame change or removing only the black backdrop also failed to extend a stock window. Display compatibility mode changed the usable panel. None of those techniques is used for sizing.
 
-- Accessibility reported a successful size change, but the measured frame never grew. Position was read-only. In a separate run, 64 size requests during the native transition also left the gap intact.
-- A proposed content size from the public window delegate and a late frame change were constrained to the same smaller rectangle.
-- The WindowServer tile already covered the whole display. Requests to enlarge it or change its safe-aperture reveal produced no extra content.
-- Clearing the black backdrop alone exposed no additional app pixels.
+[Integrated windows](Integration.md) handle their own AppKit tile calculation and toolbar. The controller skips apps that declare that integration to avoid applying the same expansion twice.
 
-The kit instead lets the window itself return the complete eligible tile. It uses a normal subclass override of the private AppKit selector `_visibleTileFrameForFullScreen`. The header declares an existing method. It installs no category implementation, method replacements or hooks in other processes. SkyLight controls the hidden backdrop and the menu reveal on the active display. Activation is limited to a key integrated fullscreen window in a single tile. The app uses no mirror display, borderless substitute, pixel stretching or event redirection.
+## Lifecycle and settings checks
 
-The working path for another app starts in its [window creation code](Integration.md). An OS interface that lets the owner opt into a full tile across processes would also change what a standalone controller can do. This build found no general external control that achieves it.
+- TextEdit and Preview retained distinct fullscreen Spaces through repeated switches. Closing Preview left TextEdit at full height.
+- Choosing **System fullscreen** for TextEdit restored 949 pt. Returning to **Default** restored 982 pt on the same document.
+- The global disable shortcut changed the same stock window from 982 to 949 pt and back to 982 pt without changing the Space. Quitting and restarting the controller had the same effect.
+- Interrupting a test host without normal cleanup during a reveal left a measurable display visibility override. Restart cleared it, reattached to the same Space and restored full height. Recovery also passed with the bar hidden.
+- An authorized test host used the optional fullscreen command on a standard window. With relaunch memory enabled, an app that quit in fullscreen reopened at full height. A normal exit followed immediately by quit left the next window on the desktop.
+- The integrated Preview and Settings restored their individual windows. The embedded test exercised native and immediate window animations, safe-area protection and live policy changes.
 
 ## Dock push
 
@@ -50,7 +60,9 @@ The target was the fullscreen Dock's continuous push, independent of the desktop
 
 ### Hardware observations with synthetic pointer input
 
-The tests posted motion only while the owned fixture was frontmost. They measured native menu reveal, title-window alpha, and the Dock window. The shipped app does not post input.
+The tests generated motion only while the owned fixture was frontmost. They measured native menu reveal, title-window alpha and Dock geometry. The cross-app gesture tests ran the controller engine in a separate test host with Accessibility permission. The ad hoc app was also tested without that permission, with normal macOS hover.
+
+The cross-app filter sees mouse movement only while a managed app is in front. It withholds motion up to four points from the edge to prevent the earlier macOS hover. Only the outermost point participates in the push. On a successful delayed push, it delivers the final held mouse move once through the session event stream. This allows the menu and AppKit's detached window controls to stay visible if the pointer stops just before the timer expires. It checks the original position, foreground process, display, Space, tile and window before delivery. No movement is invented. The zero-delay setting passes the original event directly through.
 
 | Motion | Observed result |
 | --- | --- |
@@ -67,8 +79,8 @@ The Dock and top edge agreed on the paired motions. Screenshots showed the actua
 
 ## Repeat the checks
 
-Build and run the commands in the [README](../README.md). The hardware script invokes the app's embedded Preview. It uses one ordinary window and four integrated cycles including an initially excluded window. It fails on unexpected geometry or restoration.
+Build and run the commands in the [README](../README.md). The system script runs one stock executable against the live controller. The second hardware script invokes the embedded Preview for a baseline and four integrated cycles including an initially excluded window. Both scripts fail on unexpected geometry or restoration.
 
-Check the pointer manually after the script. Park the cursor at the top, push farther, move away and repeat at the Dock. Try the delay slider, then restore Match Dock. Use Applications to select System fullscreen for Preview and repeat the test. The menu should resume its normal behavior. Leaving fullscreen should restore the earlier frame.
+Check the pointer after granting Accessibility to the installed controller. Open a normal document in TextEdit, enter fullscreen, park the cursor at the top, push farther, move away and repeat at the Dock. Check the real window controls with a short push that ends just before the timer. Try the delay slider, then restore Match Dock. In Applications select System fullscreen for TextEdit and repeat the test. The menu should resume its normal behavior. Return to Default and confirm the content reaches the top again.
 
 External display and Split View exclusions have automated geometry tests. Physical multi-display, live tiling, login after a real sign-in and other macOS builds remain unverified. The system login item was left off.

@@ -10,12 +10,11 @@ final class TopEdge {
     private let bounds: CGRect
     private let cameraInset: CGFloat
     private let topDepth: CGFloat
-    private var gesture: DockPush
+    private let push: PushRecognizer
     private var originalOptions: NSApplication.PresentationOptions?
     private var heldOptions: NSApplication.PresentationOptions?
     private var originalMouseEvents = false
     private var monitor: Any?
-    private var deadline: DispatchSourceTimer?
     private var settling: Task<Void, Never>?
     private var forcingReveal = false
     private var permitted = false
@@ -37,7 +36,8 @@ final class TopEdge {
         let controls = window.standardWindowButton(.closeButton)?.window
         let titleHeight = controls?.parent == window ? controls?.frame.height ?? 0 : 0
         topDepth = max(menuHeight, cameraInset) + titleHeight
-        gesture = DockPush(tuning: .system(overrideMilliseconds: delay))
+        push = PushRecognizer(delay: delay)
+        push.reveal = { [weak self] in self?.allow() }
     }
 
     func matches(_ screen: NSScreen) -> Bool {
@@ -46,14 +46,12 @@ final class TopEdge {
     }
 
     func updateDelay(_ delay: Int?) {
-        let tuning = DockPush.Tuning.system(overrideMilliseconds: delay)
-        guard gesture.tuning != tuning else { return }
-        reset()
-        gesture = DockPush(tuning: tuning)
+        push.updateDelay(delay)
     }
 
     func start() -> Bool {
         guard let window, !active, menu.setBackdrop(in: space, opaque: false) else { return false }
+        menu.recoverInterruptedReveal()
         active = true
         opaque = false
         hideToolbar()
@@ -74,7 +72,7 @@ final class TopEdge {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         window?.acceptsMouseMovedEvents = originalMouseEvents
-        reset()
+        push.reset()
         settling?.cancel()
         settling = nil
         releaseMenu()
@@ -88,44 +86,16 @@ final class TopEdge {
         evaluateZone(location)
         guard active, !permitted, originalOptions != nil else { return }
         guard location.y - bounds.minY < 1, event.type == .mouseMoved else {
-            reset()
+            push.reset()
             return
         }
-        let action = gesture.move(at: Double(cg.timestamp) / 1_000_000_000,
-                                  dx: cg.getIntegerValueField(.mouseEventDeltaX),
-                                  dy: cg.getIntegerValueField(.mouseEventDeltaY))
-        switch action {
-        case .reveal: allow()
-        case .hold: break
-        case let .arm(delay): arm(after: delay)
-        }
-    }
-
-    private func arm(after seconds: Double) {
-        // The Dock reschedules one timer from dispatch time on each restart.
-        // Its gap checks use event timestamps, independently of that timer.
-        let time = DispatchTime.now() + .nanoseconds(Int(seconds * 1_000_000_000))
-        if let deadline {
-            deadline.schedule(deadline: time, leeway: .nanoseconds(0))
-            return
-        }
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                let now = Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
-                guard let self, self.gesture.timerFired(at: now) == .reveal else { return }
-                self.allow()
-            }
-        }
-        timer.schedule(deadline: time, leeway: .nanoseconds(0))
-        deadline = timer
-        timer.activate()
+        push.move(cg)
     }
 
     private func evaluateZone(_ point: CGPoint) {
         guard point.y <= bounds.minY + topDepth, bounds.contains(point) else {
             guard permitted || originalOptions != nil else { return }
-            reset()
+            push.reset()
             releaseMenu()
             if permitted {
                 endOverride()
@@ -158,17 +128,11 @@ final class TopEdge {
         heldOptions = nil
     }
 
-    private func reset() {
-        deadline?.cancel()
-        deadline = nil
-        gesture.exit()
-    }
-
     private func allow() {
         guard active, window?.isKeyWindow == true, NSApp.isActive,
               let point = CGEvent(source: nil)?.location, bounds.contains(point),
               point.y - bounds.minY < 1 else { return }
-        reset()
+        push.reset()
         permitted = true
         releaseMenu()
         showToolbar()

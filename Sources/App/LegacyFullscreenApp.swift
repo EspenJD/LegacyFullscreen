@@ -96,6 +96,9 @@ final class LegacyFullscreenApp: LegacyFullscreenDelegate, NSApplicationDelegate
         menu.removeAllItems()
         let text = controller.policy.enabled ? "Disable LegacyFullscreen" : "Enable LegacyFullscreen"
         menu.addItem(withTitle: text, action: #selector(toggleEnabled), keyEquivalent: "").target = self
+        if !controller.accessibilityGranted && controller.policy.enabled {
+            menu.addItem(withTitle: "Request Accessibility for Push…", action: #selector(requestAccess), keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: "Open Test Window", action: #selector(preview), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
@@ -104,6 +107,7 @@ final class LegacyFullscreenApp: LegacyFullscreenDelegate, NSApplicationDelegate
 
     @objc private func preview() { controller.openPreview() }
     @objc private func toggleEnabled() { controller.toggle() }
+    @objc private func requestAccess() { controller.requestAccess() }
 
     @objc private func showSettings() {
         let firstOpen = settings == nil

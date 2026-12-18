@@ -21,14 +21,23 @@ struct GeneralView: View {
                 }
                 .accessibilityLabel("Enable LegacyFullscreen")
                 .padding(.vertical, 4)
-                LabeledContent("Native integration", value: controller.integrationStatus)
+                LabeledContent("Fullscreen coverage", value: controller.integrationStatus)
                 Picker("Default layout", selection: $controller.policy.defaultMode) {
-                    ForEach(FullscreenPolicy.Mode.allCases) { mode in Text(mode.label).tag(mode) }
+                    ForEach(FullscreenPolicy.Mode.allCases) { mode in
+                        Text(mode == .protect ? "Protect controls (integrated only)" : mode.label).tag(mode)
+                    }
                 }
-                Toggle("Remember fullscreen between launches", isOn: $controller.policy.rememberFullscreen)
-                Toggle("Animate fullscreen window", isOn: $controller.policy.animateEntry)
+                Toggle(controller.accessibilityGranted ? "Remember fullscreen between launches" : "Remember fullscreen in integrated windows",
+                       isOn: $controller.policy.rememberFullscreen)
+                Toggle("Animate integrated windows", isOn: $controller.policy.animateEntry)
             }
             Section("Menu bar") {
+                LabeledContent("Reveal in other apps") {
+                    Text(controller.revealStatus)
+                    if !controller.accessibilityGranted {
+                        Button("Request Accessibility…", action: controller.requestAccess)
+                    }
+                }
                 Picker("Reveal delay", selection: Binding(
                     get: { controller.policy.delayMilliseconds != nil },
                     set: { controller.policy.delayMilliseconds = $0 ? min(controller.dockDelay, 1000) : nil }

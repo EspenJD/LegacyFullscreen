@@ -7,6 +7,7 @@ final class GlobalShortcuts {
     private static let signature: OSType = 0x4C465343 // LFSC
     private var handler: EventHandlerRef?
     private var registrations: [ShortcutAction: EventHotKeyRef] = [:]
+    private var assigned: [ShortcutAction: Shortcut] = [:]
     var perform: ((ShortcutAction) -> Void)?
 
     func start() throws {
@@ -31,7 +32,7 @@ final class GlobalShortcuts {
     }
 
     func assign(_ shortcut: Shortcut?, to action: ShortcutAction) throws {
-        guard action != .fullscreen else { return }
+        guard assigned[action] != shortcut else { return }
         var replacement: EventHotKeyRef?
         if let shortcut {
             try start()
@@ -47,11 +48,13 @@ final class GlobalShortcuts {
         }
         if let old = registrations[action] { UnregisterEventHotKey(old) }
         registrations[action] = replacement
+        assigned[action] = shortcut
     }
 
     func stop() {
         for key in registrations.values { UnregisterEventHotKey(key) }
         registrations.removeAll()
+        assigned.removeAll()
         if let handler { RemoveEventHandler(handler) }
         handler = nil
     }

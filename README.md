@@ -1,36 +1,36 @@
 # LegacyFullscreen
 
-LegacyFullscreen lets a Mac app draw beside the camera housing on a MacBook display. Use the green button to enter a normal macOS fullscreen Space. The Dock keeps its system settings. Push the pointer into the top edge to reveal the menu bar, toolbar and window controls.
+LegacyFullscreen extends native macOS fullscreen windows to the top of a notched MacBook display. Use the app’s green button or its normal shortcut. Its own content fills the area on both sides of the camera. Mission Control, Space switching and the Dock stay under macOS control.
 
-**Compatibility is per app.** This build works in the included Settings and Preview windows. Other apps need to adopt [LegacyFullscreenKit](Docs/Integration.md). Adding an app in Settings only selects a declared integration. The controller cannot extend an ordinary third-party window from another process.
+**All apps are enabled by default.** The controller adjusts the native fullscreen Space. Ordinary apps require no change or plug-in. Tests on macOS 27.3 covered TextEdit, Preview, QuickTime Player, Visual Studio Code and a standalone AppKit executable. See [hardware results and limits](Docs/Verification.md).
 
-The target is macOS 26 or newer. Hardware testing covers macOS 27.3 on a notched MacBook. The app uses private AppKit and SkyLight interfaces. A macOS update can change them. Run the display check after updating.
+The deployment target is macOS 26 or newer. This personal build uses private SkyLight and AppKit interfaces. A macOS update can change them. Repeat the display check after updating.
 
 ## Try it
 
-1. Open LegacyFullscreen. Use the diagonal arrows in the menu bar to reopen Settings.
-2. Choose **Open Test Window**. Click the green button or press Control–Command–F.
-3. Check the ruler along the top edge. **Top gap** should read **0 pt**. The camera itself still covers pixels in the middle.
-4. Rest the pointer at the very top. Then keep moving upward into the edge. The normal menu and window controls appear. Move back into the content to dismiss them.
-5. Exit fullscreen with the green button or Control–Command–F. Use **Disable LegacyFullscreen** in the status menu to switch back to system fullscreen.
+1. Open LegacyFullscreen. Use the diagonal arrows in the menu bar to open Settings.
+2. In General, leave **Default layout** on **Behind camera**. Put a TextEdit document on the built-in display and click its green button. Full height works immediately.
+3. For the Dock-style push in other apps, choose **Request Accessibility…** in General. Allow LegacyFullscreen in [System Settings → Privacy & Security → Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac). Return to Settings to check **Reveal in other apps**. Until access is granted, ordinary apps use macOS hover.
+4. With push enabled, touch the top edge and stop. The menu stays hidden. Keep pushing upward to show the real menu and window controls. Move away to hide them. For ordinary apps the window returns to its regular fullscreen height while the menu is open, then expands again.
+5. Use **Disable LegacyFullscreen** or quit to restore the normal layout. The current fullscreen Space stays open.
 
-The display check uses the built-in, unmirrored notched screen. External monitors, split tiles and screens without a camera cutout keep their standard layout.
+The controller requires a single native fullscreen tile with a measurable camera-band gap. It leaves external displays, mirroring, Split View, [camera compatibility scaling](https://support.apple.com/en-us/102125) and custom borderless windows alone. The camera itself still covers the center of the top band. An app can also choose to keep its own controls or media inset.
 
 ## Settings
 
 | Control | Behavior |
 | --- | --- |
 | Behind camera | Use the whole panel. Content in the middle of the top band can be obscured. |
-| Protect controls | Keep the full canvas and give controls that follow the safe area a top inset. |
+| Protect controls | Give safe-area controls a top inset in [integrated windows](Docs/Integration.md), including Settings and the bundled test window. Other apps use system fullscreen in this mode. |
 | System fullscreen | Let macOS choose the layout for this app. |
-| Remember fullscreen | Reopen a previously fullscreen, identified window when the app presents it again. |
-| Animate fullscreen window | Use AppKit's normal window animation. Turning it off changes the window immediately. macOS still moves between Spaces. |
+| Remember fullscreen | With Accessibility, remember an app that quit in fullscreen. When you launch it again, request fullscreen on its first focused window on the built-in panel. Integrated windows remember their individual identifiers. |
+| Animate integrated windows | Choose the window animation in Settings and the test window. Other apps and macOS retain their normal animations. |
 | Reveal delay | Match the Dock's fullscreen push duration or choose 0–1000 ms. Zero reveals immediately at the edge. |
 | Show in | Use the menu bar, run in the background, or show a Dock icon as well. Open the app again in Finder to bring Settings back. |
 | Launch at login | Register this copy of the controller with macOS. The setting starts off. |
-| Applications | View detected apps, set a layout for each integrated app or choose Default to remove its override. |
-| Shortcuts | Record global shortcuts for Settings and enable/disable. The fullscreen shortcut applies inside integrated windows. Escape cancels recording. |
-| Diagnostics | Check the display geometry, native interface availability, integrations and Dock duration. |
+| Applications | Choose **System fullscreen** to exclude an app. Choose **Default** to clear the override. Use **Add Applications…** for an app that is closed. |
+| Shortcuts | Record global keys for Settings and enable/disable. The optional fullscreen shortcut requires Accessibility in other apps. Escape cancels recording. |
+| Diagnostics | Check display geometry, native interface availability, extended Spaces, the last layout result, Accessibility and the Dock delay. |
 
 ## Build and verify
 
@@ -45,14 +45,17 @@ The build script uses local ad hoc signing. Copy the entire app bundle if you mo
 
 ```sh
 swift test --scratch-path .build/swift
+./Scripts/verify-system.sh
 ./Scripts/verify-native.sh
 ```
 
-The second command uses the built-in display and briefly switches Spaces five times. Close Preview first. It checks actual AppKit geometry, content size, safe insets, live switching and restoration. It sends no key presses or pointer movements. See [verification notes](Docs/Verification.md) for the separate gesture tests.
+Keep the controller running with the default layout. The system check compiles a separate stock NSWindow executable with no link to LegacyFullscreenKit. It verifies the actual content size, unchanged screen geometry and restored window. The native check runs five cycles with the embedded test app. Close the bundled test window before running it. Both checks briefly switch Spaces and send no key presses or pointer movements.
 
 ## Privacy and distribution
 
-The controller reads running app names, bundle metadata and Dock timing preferences locally. The kit uses the participating app's own mouse events. The shipped app requires no Accessibility, Input Monitoring or Screen Recording grants. It does not capture or scale frames, modify installed apps, or change Dock preferences. The build is for local use. It has no Developer ID signature or notarization.
+Layout uses Space and window geometry. The controller reads app metadata and Dock timing preferences locally. While an extended window is in front, the push filter observes mouse movement and withholds move events in the top four points. A successful push releases the final move at its original position, after verifying the active app, window and Space. The filter never repositions the pointer, records keys or intercepts clicks. Optional shortcuts use registered hotkeys. Accessibility also permits the optional fullscreen command and relaunch behavior.
+
+The controller saves active reservation identifiers for recovery. Relaunch memory stores app identifiers only. It never opens a document or launches a remembered app. There is no screen capture, mirroring, scaling, injection, modification of installed apps or change to Dock preferences. This local ad hoc build has no Developer ID signature or notarization.
 
 ## Credits
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Changes affect only participating windows. The Dock domain is read-only.
+/// Shared by the Space controller and integrated windows. The Dock domain is read-only.
 public struct FullscreenPolicy: Codable, Equatable, Sendable {
     public enum Mode: String, Codable, CaseIterable, Sendable, Identifiable {
         case extend, protect, exclude

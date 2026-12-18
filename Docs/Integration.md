@@ -1,6 +1,8 @@
 # Integrate a native window
 
-LegacyFullscreenKit belongs in the app that owns the window. Use the included Swift package and link the `LegacyFullscreenKit` product. A regular AppKit content view and a SwiftUI view hosted by `NSHostingController` both work. The native Space, input, animations, fullscreen button and drawing surface remain under AppKit.
+Ordinary apps already receive the controller’s system-wide layout. This optional integration adds safe-area control, per-window restoration, direct control of the window animation and local push recognition without an Accessibility grant.
+
+Use the included Swift package and link the `LegacyFullscreenKit` product. A regular AppKit content view and a SwiftUI view hosted by `NSHostingController` both work.
 
 ## Create the window
 
@@ -38,7 +40,7 @@ Use the existing green button or `window.toggleFullScreen(nil)`. Call `restoreFu
 
 ## Choose a policy source
 
-By default, a window follows the running LegacyFullscreen controller. Add the following integer to your app's Info.plist to declare support in the Applications list. Set it only after adopting and testing the window class. This key is a discovery hint. It cannot change how an unrelated app draws.
+By default, a window follows the running LegacyFullscreen controller. Add the following integer to your app’s Info.plist after adopting and testing the window class. This key tells the controller to leave the entire app’s Space reservations to the integration. Every fullscreen window in that app needs to use the integrated class for extension.
 
 ```xml
 <key>LegacyFullscreenIntegrationVersion</key>
