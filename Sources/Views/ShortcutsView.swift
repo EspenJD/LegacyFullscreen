@@ -16,7 +16,8 @@ struct ShortcutsView: View {
                 row(.fullscreen)
                 if !controller.accessibilityGranted {
                     LabeledContent("Shortcut in other apps") {
-                        Button("Request Accessibility…", action: controller.requestAccess)
+                        Button(WindowControl.permissionAction, action: controller.requestAccess)
+                            .help("Privacy & Security → \(WindowControl.permissionName)")
                     }
                 }
             }

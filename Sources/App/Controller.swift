@@ -131,6 +131,10 @@ final class Controller {
     func requestAccess() {
         WindowControl.requestAccess()
         refreshAccess()
+        if #available(macOS 27.3, *), !accessibilityGranted, !WindowControl.openPrivacySettings() {
+            issue = "Open System Settings → Privacy & Security → \(WindowControl.permissionName) and select LegacyFullscreen."
+            showSettings?()
+        }
     }
 
     @objc private func syncFullscreenShortcut() {

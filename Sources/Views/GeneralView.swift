@@ -35,7 +35,8 @@ struct GeneralView: View {
                 LabeledContent("Reveal in other apps") {
                     Text(controller.revealStatus)
                     if !controller.accessibilityGranted {
-                        Button("Request Accessibility…", action: controller.requestAccess)
+                        Button(WindowControl.permissionAction, action: controller.requestAccess)
+                            .help("Privacy & Security → \(WindowControl.permissionName)")
                     }
                 }
                 Picker("Reveal delay", selection: Binding(

@@ -10,11 +10,19 @@ The deployment target is macOS 26 or newer. This personal build uses private Sky
 
 1. Open LegacyFullscreen. Use the diagonal arrows in the menu bar to open Settings.
 2. In General, leave **Default layout** on **Behind camera**. Put a TextEdit document on the built-in display and click its green button. Full height works immediately.
-3. For the Dock-style push in other apps, choose **Request Accessibility…** in General. Allow LegacyFullscreen in [System Settings → Privacy & Security → Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac). Return to Settings to check **Reveal in other apps**. Until access is granted, ordinary apps use macOS hover.
+3. For the Dock-style push, [set up access for other apps](#access-for-other-apps). Until access is granted, ordinary apps use macOS hover.
 4. With push enabled, touch the top edge and stop. The menu stays hidden. Keep pushing upward to show the real menu and window controls. Move away to hide them. For ordinary apps the window returns to its regular fullscreen height while the menu is open, then expands again.
 5. Use **Disable LegacyFullscreen** or quit to restore the normal layout. The current fullscreen Space stays open.
 
 The controller requires a single native fullscreen tile with a measurable camera-band gap. It leaves external displays, mirroring, Split View, [camera compatibility scaling](https://support.apple.com/en-us/102125) and custom borderless windows alone. The camera itself still covers the center of the top band. An app can also choose to keep its own controls or media inset.
+
+## Access for other apps
+
+On macOS 27.3, **Open Privacy Settings…** in General takes you to **System Settings → Privacy & Security → System & App Protection Override**. A separate permission dialog may never appear. The original 0.2.0 build called this button **Request Accessibility…**.
+
+Select LegacyFullscreen. If the app is missing, click **+** and choose the installed copy. Review the access options macOS offers. Apple explains [what each level of access allows](https://support.apple.com/en-us/149699). Full-height layout works with this permission off.
+
+Earlier macOS versions call the pane **Device Control and Data Access** or [Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac). After granting access, return to LegacyFullscreen. General should show **Push at top edge**, and Diagnostics should show **Allowed**.
 
 ## Settings
 

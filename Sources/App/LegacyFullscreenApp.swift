@@ -97,7 +97,7 @@ final class LegacyFullscreenApp: LegacyFullscreenDelegate, NSApplicationDelegate
         let text = controller.policy.enabled ? "Disable LegacyFullscreen" : "Enable LegacyFullscreen"
         menu.addItem(withTitle: text, action: #selector(toggleEnabled), keyEquivalent: "").target = self
         if !controller.accessibilityGranted && controller.policy.enabled {
-            menu.addItem(withTitle: "Request Accessibility for Push…", action: #selector(requestAccess), keyEquivalent: "").target = self
+            menu.addItem(withTitle: WindowControl.permissionAction, action: #selector(requestAccess), keyEquivalent: "").target = self
         }
         menu.addItem(withTitle: "Open Test Window", action: #selector(preview), keyEquivalent: "").target = self
         menu.addItem(.separator())

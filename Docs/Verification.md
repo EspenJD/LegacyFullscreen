@@ -60,7 +60,7 @@ The target was the fullscreen Dock's continuous push, independent of the desktop
 
 ### Hardware observations with synthetic pointer input
 
-The tests generated motion only while the owned fixture was frontmost. They measured native menu reveal, title-window alpha and Dock geometry. The cross-app gesture tests ran the controller engine in a separate test host with Accessibility permission. The ad hoc app was also tested without that permission, with normal macOS hover.
+The tests generated motion only while the owned fixture was frontmost. They measured native menu reveal, title-window alpha and Dock geometry. The installed controller initially used normal macOS hover. After the user granted access on macOS 27.3, Diagnostics reported **Allowed**. With the same controller process and a separate stock NSWindow, the menu stayed hidden for 983 ms at rest. A continuous push started revealing it by the 269 ms sample. The real window controls were visible by 416 ms. Moving away restored the 982 pt frame. These measurements supplement the earlier tests with an authorized test host.
 
 The cross-app filter sees mouse movement only while a managed app is in front. It withholds motion up to four points from the edge to prevent the earlier macOS hover. Only the outermost point participates in the push. On a successful delayed push, it delivers the final held mouse move once through the session event stream. This allows the menu and AppKit's detached window controls to stay visible if the pointer stops just before the timer expires. It checks the original position, foreground process, display, Space, tile and window before delivery. No movement is invented. The zero-delay setting passes the original event directly through.
 

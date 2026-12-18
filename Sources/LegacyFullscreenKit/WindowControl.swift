@@ -7,9 +7,29 @@ import ApplicationServices
 public enum WindowControl {
     public static var granted: Bool { AXIsProcessTrusted() }
 
+    public nonisolated static var permissionName: String {
+        if #available(macOS 27.3, *) { return "System & App Protection Override" }
+        if #available(macOS 27, *) { return "Device Control and Data Access" }
+        return "Accessibility"
+    }
+
+    public static var permissionAction: String {
+        if #available(macOS 27.3, *) { return "Open Privacy Settings…" }
+        return "Request \(permissionName)…"
+    }
+
     public static func requestAccess() {
         // The SDK exports kAXTrustedCheckOptionPrompt as a mutable global.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    /// On 27.3 the request can be recorded without presenting an alert.
+    /// The existing Accessibility URL now opens System & App Protection Override.
+    public static func openPrivacySettings() -> Bool {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
+            return false
+        }
+        return NSWorkspace.shared.open(url)
     }
 
     enum Failure: LocalizedError {
@@ -18,7 +38,7 @@ public enum WindowControl {
 
         var errorDescription: String? {
             switch self {
-            case .permission: "Enable Accessibility for LegacyFullscreen to control other windows."
+            case .permission: "Check LegacyFullscreen in System Settings → Privacy & Security → \(WindowControl.permissionName)."
             case .noWindow: "No focused window is available."
             case .unsupported: "This window does not offer native fullscreen."
             case .wrongDisplay: "The focused window is outside the built-in notched display."
