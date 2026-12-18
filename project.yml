@@ -1,0 +1,81 @@
+name: LegacyFullscreen
+options:
+  minimumXcodeGenVersion: 2.44.0
+  deploymentTarget:
+    macOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: 6.0
+    SWIFT_STRICT_CONCURRENCY: complete
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    ENABLE_APP_SANDBOX: NO
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.1.0
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  LegacyFullscreenKit:
+    path: .
+targets:
+  LegacyFullscreen:
+    type: application
+    platform: macOS
+    sources: [Sources/App, Sources/Core, Sources/Platform, Sources/Views, Resources]
+    info:
+      path: Support/Controller-Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.utilities
+        LegacyFullscreenIntegrationVersion: 1
+    dependencies:
+      - package: LegacyFullscreenKit
+      - target: FullscreenProbe
+        link: false
+        embed: true
+        codeSign: false
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.EspenJD.LegacyFullscreen
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+    scheme:
+      testTargets: [LegacyFullscreenTests]
+  LegacyFullscreenTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies:
+      - package: LegacyFullscreenKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.EspenJD.LegacyFullscreen.Tests
+  FullscreenProbe:
+    type: application
+    platform: macOS
+    sources: [Probe, Resources]
+    info:
+      path: Support/Probe-Info.plist
+      properties:
+        CFBundleDisplayName: LegacyFullscreen Preview
+        CFBundleName: LegacyFullscreen Preview
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LegacyFullscreenIntegrationVersion: 1
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSHighResolutionCapable: true
+    dependencies:
+      - package: LegacyFullscreenKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.EspenJD.LegacyFullscreen.Probe
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+    scheme: {}
