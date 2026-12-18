@@ -1,8 +1,8 @@
 import AppKit
 import ApplicationServices
 
-/// Accessibility is only needed for the push filter, the optional custom shortcut
-/// and reopening an ordinary window in fullscreen. Space sizing is independent.
+/// Geometry is available without Accessibility. Inspecting detached controls,
+/// filtering the top-edge push and requesting fullscreen require access.
 @MainActor
 public enum WindowControl {
     public static var granted: Bool { AXIsProcessTrusted() }
@@ -48,8 +48,33 @@ public enum WindowControl {
         }
     }
 
-    /// Supply true for a relaunch. An app that restored its own window is left alone.
-    static func setFullscreen(_ requested: Bool?, in app: NSRunningApplication) throws {
+    private typealias WindowNumber = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    private nonisolated static let getWindowNumber: WindowNumber? = {
+        guard let handle = dlopen(nil, RTLD_LAZY),
+              let symbol = dlsym(handle, "_AXUIElementGetWindow") else { return nil }
+        return unsafeBitCast(symbol, to: WindowNumber.self)
+    }()
+
+    nonisolated static func number(of element: AXUIElement) -> CGWindowID? {
+        var number: CGWindowID = 0
+        guard getWindowNumber?(element, &number) == .success, number != 0 else { return nil }
+        return number
+    }
+
+    nonisolated static func geometry(of window: CGWindowID, owner: pid_t) -> (frame: CGRect, alpha: Double)? {
+        guard window != 0, owner > 0,
+              let record = (CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]])?.first,
+              (record[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == owner,
+              (record[kCGWindowNumber as String] as? NSNumber)?.uint32Value == window,
+              let alpha = record[kCGWindowAlpha as String] as? NSNumber,
+              let bounds = record[kCGWindowBounds as String] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+        return (frame, alpha.doubleValue)
+    }
+
+    /// Supply true for a relaunch. If the app already restored its own window,
+    /// return its identity without sending a second fullscreen request.
+    static func setFullscreen(_ requested: Bool?, in app: NSRunningApplication) throws -> FullscreenRequest? {
         guard granted else { throw Failure.permission }
         guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               app.isActive, !app.isTerminated else { throw Failure.changed }
@@ -69,7 +94,6 @@ public enum WindowControl {
               (values[3] as? String) == kAXWindowRole, let current = values[0] as? Bool,
               CFGetTypeID(values[1]) == AXValueGetTypeID(),
               CFGetTypeID(values[2]) == AXValueGetTypeID() else { throw Failure.unsupported }
-        if requested == current { return }
         var origin = CGPoint.zero
         var size = CGSize.zero
         guard AXValueGetValue(values[1] as! AXValue, .cgPoint, &origin),
@@ -78,13 +102,18 @@ public enum WindowControl {
               belongsToPanel(CGRect(origin: origin, size: size), panel: panel.bounds) else {
             throw Failure.wrongDisplay
         }
-        var writable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(window, key, &writable) == .success,
-              writable.boolValue else { throw Failure.unsupported }
-        guard app.isActive, !app.isTerminated else { throw Failure.changed }
-        let state = (requested ?? !current) as CFBoolean
-        let status = AXUIElementSetAttributeValue(window, key, state)
-        if status != .success { throw Failure.declined(status) }
+        let enter = requested ?? !current
+        guard let number = number(of: window) else { throw Failure.unsupported }
+        if enter != current {
+            var writable = DarwinBoolean(false)
+            guard AXUIElementIsAttributeSettable(window, key, &writable) == .success,
+                  writable.boolValue else { throw Failure.unsupported }
+            guard app.isActive, !app.isTerminated else { throw Failure.changed }
+            let status = AXUIElementSetAttributeValue(window, key, enter as CFBoolean)
+            if status != .success { throw Failure.declined(status) }
+        }
+        return enter ? FullscreenRequest(pid: app.processIdentifier, window: number,
+                                          issued: ProcessInfo.processInfo.systemUptime) : nil
     }
 
     nonisolated static func belongsToPanel(_ window: CGRect, panel: CGRect) -> Bool {

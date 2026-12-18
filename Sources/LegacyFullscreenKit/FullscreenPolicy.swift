@@ -22,7 +22,9 @@ public struct FullscreenPolicy: Codable, Equatable, Sendable {
     public var defaultMode: Mode = .extend
     public var overrides: [String: Mode] = [:]
     public var delayMilliseconds: Int?
-    public var fullscreenShortcut: Shortcut?
+    public var overrideGreenButton = true
+    public var fullscreenShortcut: Shortcut? = .fullscreen
+    public var controlsShortcut: Shortcut? = .controls
 
     public static var dockDelayMilliseconds: Int {
         let seconds = DockPush.Tuning.system(overrideMilliseconds: nil).duration
@@ -45,8 +47,32 @@ public struct FullscreenPolicy: Codable, Equatable, Sendable {
 
     public init() {}
 
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try values.decode(Bool.self, forKey: .enabled)
+        defaultMode = try values.decode(Mode.self, forKey: .defaultMode)
+        overrides = try values.decode([String: Mode].self, forKey: .overrides)
+        delayMilliseconds = try values.decodeIfPresent(Int.self, forKey: .delayMilliseconds)
+        rememberFullscreen = try values.decode(Bool.self, forKey: .rememberFullscreen)
+        animateEntry = try values.decode(Bool.self, forKey: .animateEntry)
+        let existing = try values.decodeIfPresent(Shortcut.self, forKey: .fullscreenShortcut)
+        if values.contains(.overrideGreenButton) {
+            overrideGreenButton = try values.decode(Bool.self, forKey: .overrideGreenButton)
+            // An absent optional in the new format means the user cleared it.
+            fullscreenShortcut = existing
+            controlsShortcut = try values.decodeIfPresent(Shortcut.self, forKey: .controlsShortcut)
+        } else {
+            fullscreenShortcut = existing ?? .fullscreen
+            if existing?.hasSameKeys(as: .controls) == true { controlsShortcut = nil }
+        }
+    }
+
     public func mode(for appID: String) -> Mode {
         enabled ? overrides[appID] ?? defaultMode : .exclude
+    }
+
+    func mode(for appID: String, requested: Bool) -> Mode {
+        overrideGreenButton || requested ? mode(for: appID) : .exclude
     }
 
     public static func load(from defaults: UserDefaults) throws -> Self {

@@ -8,5 +8,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 BOOL LFSHasTileFrameAPI(void);
+/// Only for this process's own fullscreen window.
+BOOL LFSRevealWindowControls(NSWindow *window, BOOL reveal);
 
 NS_ASSUME_NONNULL_END

@@ -8,6 +8,7 @@ final class GlobalShortcuts {
     private var handler: EventHandlerRef?
     private var registrations: [ShortcutAction: EventHotKeyRef] = [:]
     private var assigned: [ShortcutAction: Shortcut] = [:]
+    private let trace = CommandLine.arguments.contains("--trace-fullscreen")
     var perform: ((ShortcutAction) -> Void)?
 
     func start() throws {
@@ -24,6 +25,7 @@ final class GlobalShortcuts {
                     return OSStatus(eventNotHandledErr)
                 }
                 let owner = Unmanaged<GlobalShortcuts>.fromOpaque(context).takeUnretainedValue()
+                if owner.trace { print("HOTKEY pressed \(action)") }
                 owner.perform?(action)
                 return noErr
             }
@@ -49,6 +51,7 @@ final class GlobalShortcuts {
         if let old = registrations[action] { UnregisterEventHotKey(old) }
         registrations[action] = replacement
         assigned[action] = shortcut
+        if trace { print("HOTKEY \(action) registered=\(replacement != nil)") }
     }
 
     func stop() {

@@ -14,20 +14,45 @@ struct SpaceLayout: Equatable {
     let tileCount: Int
     let usesCompatibilityMode: Bool
 
-    var topReservation: CGFloat? {
-        guard tileCount == 1, !usesCompatibilityMode, reservedTop == 0,
-              camera > 0, camera < display.height, display == space, tile == space,
-              !window.isEmpty, window.minX == display.minX, window.width == display.width,
-              window.maxY == display.maxY else { return nil }
+    private var aligned: Bool {
+        tileCount == 1 && !usesCompatibilityMode && camera > 0 && camera < display.height &&
+            display == space && !window.isEmpty && window.minX == display.minX &&
+            window.width == display.width && window.maxY == display.maxY
+    }
+
+    var mayHavePinnedToolbar: Bool {
         let gap = window.minY - display.minY
+        return aligned && reservedTop == 0 && tile == space &&
+            gap >= camera + 12 && gap < max(camera + 2, menuHeight) + display.height / 3
+    }
+
+    var topReservation: CGFloat? { reservation(including: nil) }
+
+    // A permanently visible AppKit toolbar occupies its own window directly
+    // above the document. Only remove the gap above that pair.
+    func reservation(including toolbar: CGRect?) -> CGFloat? {
+        guard aligned, reservedTop == 0, tile == space else { return nil }
+        if let toolbar {
+            guard mayHavePinnedToolbar, validToolbar(toolbar), toolbar.maxY == window.minY else { return nil }
+        }
+        let gap = (toolbar ?? window).minY - display.minY
         guard gap >= camera, gap <= max(camera + 2, menuHeight),
               gap <= display.height / 10 else { return nil }
         return -gap
     }
 
-    func matches(reservation: CGFloat) -> Bool {
-        guard reservation < 0, tileCount == 1, !usesCompatibilityMode,
-              display == space, window == display, reservedTop == reservation else { return false }
+    private func validToolbar(_ frame: CGRect) -> Bool {
+        frame.minX == display.minX && frame.width == display.width &&
+            frame.height >= 12 && frame.height < display.height / 3
+    }
+
+    func matches(reservation: CGFloat, toolbar: CGRect? = nil) -> Bool {
+        guard aligned, reservation < 0, reservedTop == reservation else { return false }
+        if window != display {
+            // While the menu is visible only the toolbar can be lower.
+            guard let toolbar, validToolbar(toolbar), window.minY == display.minY + toolbar.height,
+                  toolbar.minY == display.minY || toolbar.minY == display.minY + menuHeight else { return false }
+        }
         return tile == CGRect(x: display.minX, y: display.minY + reservation,
                               width: display.width, height: display.height - reservation)
     }
@@ -42,8 +67,23 @@ struct SpaceLease: Codable, Equatable {
     let pid: Int32
     let window: UInt32
     let top: CGFloat
+    // Absent in older journals and automatic entries.
+    var requested: Bool? = nil
+    var pinnedToolbar: CGWindowID? = nil
 
     func owns(space: UInt64, uuid: String, top: CGFloat) -> Bool {
         self.space == space && self.uuid == uuid && self.top == top && top < 0
+    }
+}
+
+/// AX accepts the request before the fullscreen Space exists. Match only the
+/// requested window during that transition, even when one app has many Spaces.
+struct FullscreenRequest: Equatable {
+    let pid: Int32
+    let window: CGWindowID
+    let issued: TimeInterval
+
+    func matches(_ home: NativeSpaces.Home, now: TimeInterval) -> Bool {
+        window != 0 && home.window == window && home.pid == pid && now >= issued && now - issued < 3
     }
 }

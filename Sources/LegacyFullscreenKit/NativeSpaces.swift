@@ -4,7 +4,7 @@ import AppKit
 /// All operations go through our own WindowServer connection.
 @MainActor
 struct NativeSpaces {
-    struct Home {
+    struct Home: Equatable, Sendable {
         let id: UInt64
         let uuid: String
         let display: String
@@ -118,12 +118,7 @@ struct NativeSpaces {
 
     func layout(_ home: Home, on panel: Panel, tile: UInt64, top: CGFloat) -> SpaceLayout? {
         guard home.window != 0, home.pid > 0, panel.contains(home),
-              let records = CGWindowListCopyWindowInfo(.optionIncludingWindow, home.window) as? [[String: Any]],
-              let record = records.first,
-              (record[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == home.pid,
-              (record[kCGWindowNumber as String] as? NSNumber)?.uint32Value == home.window,
-              let fields = record[kCGWindowBounds as String] as? NSDictionary,
-              let frame = CGRect(dictionaryRepresentation: fields) else { return nil }
+              let frame = WindowControl.geometry(of: home.window, owner: home.pid)?.frame else { return nil }
         let cid = menu.connectionID
         return SpaceLayout(display: panel.bounds, camera: panel.camera, menuHeight: panel.menuHeight,
                            space: spaceRect(cid, home.id), tile: spaceRect(cid, tile), window: frame,

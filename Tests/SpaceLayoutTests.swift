@@ -39,6 +39,29 @@ struct SpaceLayoutTests {
         }
     }
 
+    @Test(arguments: [32.0, 52.0, 66.0, 88.0])
+    func pinnedToolbarsKeepTheirHeightAndOnlyRemoveTheCameraGap(height: CGFloat) {
+        let bar = CGRect(x: panel.minX, y: panel.minY + 33, width: panel.width, height: height)
+        let initial = layout(gap: 33 + height)
+        #expect(initial.mayHavePinnedToolbar)
+        #expect(initial.topReservation == nil)
+        #expect(initial.reservation(including: bar) == -33)
+        #expect(initial.reservation(including: bar.insetBy(dx: 1, dy: 0)) == nil)
+        #expect(initial.reservation(including: bar.offsetBy(dx: 0, dy: 1)) == nil)
+        #expect(initial.reservation(including: bar.offsetBy(dx: 1, dy: 0)) == nil)
+        #expect(layout(gap: height + 40).reservation(including: bar.offsetBy(dx: 0, dy: 7)) == nil)
+        #expect(layout(gap: height + 33, count: 2).reservation(including: bar) == nil)
+        #expect(layout(gap: height + 33, scaled: true).reservation(including: bar) == nil)
+        let expanded = CGRect(x: panel.minX, y: panel.minY - 33,
+                              width: panel.width, height: panel.height + 33)
+        let result = layout(gap: height, top: -33, tile: expanded)
+        #expect(result.matches(reservation: -33, toolbar: bar.offsetBy(dx: 0, dy: -33)))
+        #expect(result.matches(reservation: -33, toolbar: bar))
+        #expect(!result.matches(reservation: -33, toolbar: bar.offsetBy(dx: 0, dy: -10)))
+        #expect(!result.matches(reservation: -33, toolbar: bar.insetBy(dx: 0, dy: 1)))
+        #expect(!result.matches(reservation: -33))
+    }
+
     @Test func rejectsReusedSpaceAndAnotherTopReservation() throws {
         let claim = SpaceLease(space: 13, uuid: "A", tile: 14, pid: 18, window: 73, top: -33)
         let encoded = try PropertyListEncoder().encode(claim)
@@ -53,6 +76,43 @@ struct SpaceLayoutTests {
         #expect(WindowControl.belongsToPanel(panel.insetBy(dx: 50, dy: 90), panel: panel))
         #expect(!WindowControl.belongsToPanel(panel.offsetBy(dx: 1510, dy: 0), panel: panel))
         #expect(!WindowControl.belongsToPanel(.zero, panel: panel))
+    }
+
+    @Test func shortcutRequestsExpireAndNeverSelectAnotherWindow() {
+        let request = FullscreenRequest(pid: 41, window: 174, issued: 25)
+        func home(pid: Int32 = 41, window: UInt32 = 174) -> NativeSpaces.Home {
+            .init(id: 4, uuid: "A", display: "D", current: true, pid: pid, window: window)
+        }
+        #expect(request.matches(home(), now: 25))
+        #expect(request.matches(home(), now: 27.999))
+        #expect(!request.matches(home(), now: 24))
+        #expect(!request.matches(home(), now: 28))
+        #expect(!request.matches(home(pid: 40), now: 26))
+        #expect(!request.matches(home(window: 175), now: 26))
+        #expect(!request.matches(home(window: 0), now: 26))
+        #expect(!FullscreenRequest(pid: 41, window: 0, issued: 25).matches(home(window: 0), now: 26))
+    }
+
+    @Test func positionsOnlyTheDetachedControlsRow() {
+        func destination(_ rect: CGRect) -> CGPoint? {
+            TrafficLights.destination(for: rect, on: panel, menuHeight: 33)
+        }
+        for height in [32, 66, 88] {
+            let bar = CGRect(origin: panel.origin, size: CGSize(width: panel.width, height: CGFloat(height)))
+            #expect(destination(bar) == CGPoint(x: panel.minX, y: panel.minY + 33))
+            #expect(destination(bar.offsetBy(dx: 0, dy: -1)) == nil)
+            let parked = bar.offsetBy(dx: 0, dy: -bar.height)
+            #expect(destination(parked) == nil)
+            #expect(TrafficLights.destination(for: parked, on: panel, menuHeight: 33,
+                                               fromKeyboard: true) == destination(bar))
+            #expect(TrafficLights.destination(for: parked.offsetBy(dx: 0, dy: 1), on: panel,
+                                               menuHeight: 33, fromKeyboard: true) == nil)
+            #expect(destination(bar.offsetBy(dx: 0, dy: 33)) == nil)
+            #expect(destination(bar.offsetBy(dx: 1, dy: 0)) == nil)
+            #expect(destination(bar.insetBy(dx: 20, dy: 0)) == nil)
+        }
+        #expect(destination(panel) == nil)
+        #expect(destination(.zero) == nil)
     }
 
     @Test func pendingMovesBelongToOneWindowInOneSpace() {

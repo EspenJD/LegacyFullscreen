@@ -16,20 +16,41 @@ Tests ran on 2026-12-18 on macOS 27.3 (26C60), Apple silicon, one built-in notch
 
 Each ordinary app entered its own native fullscreen Space with its green button and returned to the exact original window frame on exit. The separate executable in [Verification](../Verification/StockWindow.swift) uses an unmodified NSWindow, no kit and no integration key. It checks AppKit's fullscreen flag, window frame, content bounds, original display frame, scale, camera inset and restored frame. WindowServer checks on the separate application fixture also confirmed camera compatibility scaling was off.
 
+## Padding and menu reveal
+
+The ordinary AppKit window, its content and its content layout all measured **0 pt** from the left, right and bottom edges. The top gap stayed **33 pt** with the menu hidden and shown. The camera inset was 32 pt. Removing the measured gap once gave a full 982 pt of height. Adding any top padding to that layout would reduce the area beside the camera.
+
+With a pinned 66 pt toolbar, the standard document started 99 pt from the top. Its first 33 pt were reserved for the menu. The extended toolbar occupied the top 66 pt and the document occupied the remaining 916 pt. During reveal the toolbar moved down 33 pt over the document and returned on dismissal. The document stayed at 916 pt. The test also exercised an auto-hiding 66 pt toolbar over a full 982 pt document.
+
+### Keyboard checks
+
+The controls shortcut briefly requests a native menu reveal. A second press releases it early. The controller never moves the pointer to trigger AppKit. The following checks used the release controller code in a separate, authorized test host restricted to each fixture. Each application stayed at 1512 × 982 pt. All 525 pointer samples per application matched the starting position.
+
+| Application | Entry | Stationary menu shortcut |
+| --- | --- | --- |
+| Preview | ⌃⇧⌘F, green override off | Menu and 88 pt toolbar, green button hit-tested as AXZoomButton |
+| TextEdit | ⌃⇧⌘F, green override off | Menu, transparent title bar |
+| QuickTime Player | Green button | Menu, transparent title bar |
+| Visual Studio Code | Green button | Menu, transparent title bar |
+
+The Settings and bundled test windows revealed their own controls with 500 unchanged pointer samples per test. With the override off, the ordinary test window and Settings both retained 949 pt on green-button entry. The fullscreen shortcut reached 982 pt and restored the original frame on exit. Custom keys survived restarting the controller.
+
 ## How the controller works
 
 The controller responds to [Space changes](https://developer.apple.com/documentation/appkit/nsworkspace/activespacedidchangenotification), app activation, display changes, wake and policy changes. It resolves private SkyLight functions on its own connection to WindowServer. A short, bounded series of checks allows AppKit to finish its transition. There is no idle window polling.
 
 1. Match the unmirrored built-in display by identifier, [safe area](https://developer.apple.com/documentation/appkit/nsscreen/safeareainsets) and the two regions beside the camera.
-2. Find the native fullscreen parent Space (type 4), its single tile (type 5), owner process and matching window. Read only geometry for the specified window. Require an unmodified tile, no existing top reservation, a full-width window aligned to the bottom and a gap consistent with the menu and camera heights.
+2. Find the native fullscreen parent Space (type 4), its single tile (type 5), owner process and matching window. Require an unmodified tile, no existing top reservation and a full-width window aligned to the bottom. If the gap is larger than the menu band, check for a visible full-width toolbar touching the top of the document. Require the toolbar to own the focused window's native controls. Measure the remaining gap against the menu and camera heights.
 3. Ask `SLSSpaceSetEdgeReservation` to adjust only the top edge of the parent by the negative measured gap. On this panel the resulting tile runs from y = −33 to y = 982. AppKit applies its usual 33 pt inset and draws the app's own window from y = 0 to y = 982.
 4. Clear the hidden menu backdrop for that Space using `SLSTransactionSetMenuBarSystemOverrideAlpha`. Confirm both the tile and the actual window cover the expected rectangles. If the app rejects the new geometry, restore the reservation and stop trying on that Space.
-5. When the real menu is shown, restore the normal tile so AppKit places the title bar and traffic lights below the menu. Content can reflow while the controls are visible. Reapply the measured reservation after retraction. The brief visibility override hands control back to macOS after 220 ms or earlier if the pointer leaves.
+5. Leave the reservation and document untouched for the entire reveal. For an accessible detached title bar, identify the real window buttons' parent group and confirm its window ID, owner and geometry. Position that group below the menu and check the final position. On retraction, restore a displaced toolbar only if the original document and child still match. A push hands visibility back to macOS after 220 ms. Keyboard reveal lasts up to four seconds before the handoff.
 6. On disable, exclusion or quit, release the owned reservation and restore the backdrop. On restart, reconcile any outstanding records against current Space identifiers, UUIDs, tiles and windows. Discard records for vanished Spaces. A separate record tracks a menu reveal that could outlive the process.
 
 An Accessibility resize alone reported success and left the 33 pt gap intact, including in a run with 64 requests during entry. Changing the proposed content size, forcing a late frame change or removing only the black backdrop also failed to extend a stock window. Display compatibility mode changed the usable panel. None of those techniques is used for sizing.
 
 [Integrated windows](Integration.md) handle their own AppKit tile calculation and toolbar. The controller skips apps that declare that integration to avoid applying the same expansion twice.
+
+In shortcut-only mode, a fullscreen request identifies the exact process and window for up to three seconds during entry. On a match the controller records the request with that Space. Other windows of the same app keep their usual fullscreen layout. Exiting releases the entry.
 
 ## Lifecycle and settings checks
 
@@ -37,7 +58,7 @@ An Accessibility resize alone reported success and left the 33 pt gap intact, in
 - Choosing **System fullscreen** for TextEdit restored 949 pt. Returning to **Default** restored 982 pt on the same document.
 - The global disable shortcut changed the same stock window from 982 to 949 pt and back to 982 pt without changing the Space. Quitting and restarting the controller had the same effect.
 - Interrupting a test host without normal cleanup during a reveal left a measurable display visibility override. Restart cleared it, reattached to the same Space and restored full height. Recovery also passed with the bar hidden.
-- An authorized test host used the optional fullscreen command on a standard window. With relaunch memory enabled, an app that quit in fullscreen reopened at full height. A normal exit followed immediately by quit left the next window on the desktop.
+- An authorized test host used the fullscreen command on a standard window. With relaunch memory enabled, an app that quit in fullscreen reopened at full height. A normal exit followed immediately by quit left the next window on the desktop.
 - The integrated Preview and Settings restored their individual windows. The embedded test exercised native and immediate window animations, safe-area protection and live policy changes.
 
 ## Dock push
@@ -60,7 +81,9 @@ The target was the fullscreen Dock's continuous push, independent of the desktop
 
 ### Hardware observations with synthetic pointer input
 
-The tests generated motion only while the owned fixture was frontmost. They measured native menu reveal, title-window alpha and Dock geometry. The installed controller initially used normal macOS hover. After the user granted access on macOS 27.3, Diagnostics reported **Allowed**. With the same controller process and a separate stock NSWindow, the menu stayed hidden for 983 ms at rest. A continuous push started revealing it by the 269 ms sample. The real window controls were visible by 416 ms. Moving away restored the 982 pt frame. These measurements supplement the earlier tests with an authorized test host.
+The tests generated motion only while the owned fixture was frontmost. They measured native menu reveal, title-window alpha and Dock geometry. The installed 0.2.0 controller initially used normal macOS hover. After the user granted access on macOS 27.3, Diagnostics reported **Allowed**. With the same controller process and a separate stock NSWindow, the menu stayed hidden for 983 ms at rest. A continuous push started revealing it by the 269 ms sample. The real window controls were visible by 416 ms.
+
+For 0.3.0, an authorized test host exercised the same push with a plain title bar, a hidden toolbar and a pinned toolbar. Only the child moved during reveal and dismissal. Quitting during a reveal returned the pinned toolbar to y = 33 pt and the document to y = 99 pt, verified in both AppKit and WindowServer. The installed build also passed the stationary keyboard check and default hover check without access. On the stock window the menu covered the traffic lights until the controller had access to move them.
 
 The cross-app filter sees mouse movement only while a managed app is in front. It withholds motion up to four points from the edge to prevent the earlier macOS hover. Only the outermost point participates in the push. On a successful delayed push, it delivers the final held mouse move once through the session event stream. This allows the menu and AppKit's detached window controls to stay visible if the pointer stops just before the timer expires. It checks the original position, foreground process, display, Space, tile and window before delivery. No movement is invented. The zero-delay setting passes the original event directly through.
 
@@ -80,6 +103,8 @@ The Dock and top edge agreed on the paired motions. Screenshots showed the actua
 ## Repeat the checks
 
 Build and run the commands in the [README](../README.md). The system script runs one stock executable against the live controller. The second hardware script invokes the embedded Preview for a baseline and four integrated cycles including an initially excluded window. Both scripts fail on unexpected geometry or restoration.
+
+Run `./Scripts/verify-system.sh --controls` for the stationary shortcut check. Press the configured menu shortcut when prompted in the test window. The test reads the Space's actual menu progress because `NSMenu.menuBarVisible()` stayed false throughout a measured fullscreen reveal. It checks resize and move callbacks plus 20 ms samples of frame, content bounds, layout and pointer through retraction.
 
 Check the pointer after granting Accessibility to the installed controller. Open a normal document in TextEdit, enter fullscreen, park the cursor at the top, push farther, move away and repeat at the Dock. Check the real window controls with a short push that ends just before the timer. Try the delay slider, then restore Match Dock. In Applications select System fullscreen for TextEdit and repeat the test. The menu should resume its normal behavior. Return to Default and confirm the content reaches the top again.
 

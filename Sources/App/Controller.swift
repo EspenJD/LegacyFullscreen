@@ -13,7 +13,7 @@ final class Controller {
             do {
                 try policy.save(to: .standard)
                 manager.update(policy: policy)
-                syncFullscreenShortcut()
+                syncWindowShortcuts()
                 notifyWindows()
                 if oldValue.enabled != policy.enabled { didChange?() }
             } catch { issue = error.localizedDescription }
@@ -62,6 +62,9 @@ final class Controller {
         guard FullscreenManager.available else { return "Unavailable on this macOS build" }
         guard policy.enabled else { return "Disabled" }
         guard panel != nil else { return "No eligible display" }
+        if !policy.overrideGreenButton && (policy.defaultMode != .exclude || policy.overrides.values.contains(.extend)) {
+            return policy.fullscreenShortcut.map { "Shortcut only · \($0.label)" } ?? "No fullscreen shortcut"
+        }
         guard policy.defaultMode == .extend else {
             return policy.overrides.values.contains(.extend) ? "Selected apps" :
                 (policy.defaultMode == .protect ? "Integrated windows" : "System fullscreen")
@@ -78,19 +81,21 @@ final class Controller {
     func start() {
         NotificationCenter.default.addObserver(self, selector: #selector(refreshAccess),
             name: NSApplication.didBecomeActiveNotification, object: nil)
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(syncFullscreenShortcut),
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(frontmostChanged),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         manager.didChange = { [weak self] in
             guard let self else { return }
             self.managedCount = self.manager.managedCount
             self.lastResult = self.manager.lastResult
             self.motionFilterFailed = self.manager.motionFilterFailed
+            self.syncWindowShortcuts()
         }
         manager.start(policy: policy)
         hotkeys.perform = { [weak self] action in
             switch action {
             case .settings: self?.showSettings?()
             case .toggle: self?.toggle()
+            case .controls: self?.manager.revealControls()
             case .fullscreen:
                 do { try self?.manager.toggleFrontmostFullscreen() }
                 catch {
@@ -107,8 +112,18 @@ final class Controller {
                 try hotkeys.assign(shortcut, to: action)
             } catch { issue = "\(action.label) unavailable. \(error.localizedDescription)" }
         }
+        // A pre-existing global shortcut takes precedence over new defaults.
+        var next = policy
+        if let key = next.fullscreenShortcut, shortcuts.values.contains(where: key.hasSameKeys) {
+            next.fullscreenShortcut = nil
+        }
+        if let key = next.controlsShortcut, shortcuts.values.contains(where: key.hasSameKeys) {
+            next.controlsShortcut = nil
+        }
+        policy = next
         shortcuts[.fullscreen] = policy.fullscreenShortcut
-        syncFullscreenShortcut()
+        shortcuts[.controls] = policy.controlsShortcut
+        syncWindowShortcuts()
         refresh()
         notifyWindows()
     }
@@ -125,7 +140,7 @@ final class Controller {
         guard granted != accessibilityGranted else { return }
         accessibilityGranted = granted
         manager.refreshAccess()
-        syncFullscreenShortcut()
+        syncWindowShortcuts()
     }
 
     func requestAccess() {
@@ -137,12 +152,21 @@ final class Controller {
         }
     }
 
-    @objc private func syncFullscreenShortcut() {
-        do {
-            let shortcut = policy.fullscreenShortcut != nil && policy.enabled && accessibilityGranted
-                && manager.needsFullscreenHotKey ? policy.fullscreenShortcut : nil
-            try hotkeys.assign(shortcut, to: .fullscreen)
-        } catch { issue = "Fullscreen shortcut unavailable. \(error.localizedDescription)" }
+    // The user can grant permission in System Settings and switch directly to
+    // a document without ever activating the menu bar app.
+    @objc private func frontmostChanged() {
+        refreshAccess()
+        syncWindowShortcuts()
+    }
+
+    private func syncWindowShortcuts() {
+        for action in [ShortcutAction.fullscreen, .controls] {
+            let needed = policy.enabled && (action == .fullscreen
+                ? accessibilityGranted && manager.needsFullscreenHotKey : manager.needsControlsHotKey)
+            let shortcut = action == .fullscreen ? policy.fullscreenShortcut : policy.controlsShortcut
+            do { try hotkeys.assign(needed ? shortcut : nil, to: action) }
+            catch { issue = "\(action.label) unavailable. \(error.localizedDescription)" }
+        }
     }
 
     func refresh() {
@@ -150,6 +174,7 @@ final class Controller {
         loginStatus = SMAppService.mainApp.status
         dockDelay = FullscreenPolicy.dockDelayMilliseconds
         panel = NSScreen.screens.first { LegacyFullscreenWindow.supportsDisplay($0) }
+        syncWindowShortcuts()
     }
 
     func refreshApplications() {
@@ -223,16 +248,20 @@ final class Controller {
 
     func record(_ shortcut: Shortcut?, for action: ShortcutAction) {
         if let shortcut {
-            if let other = shortcuts.first(where: { $0.key != action && $0.value.keyCode == shortcut.keyCode && $0.value.modifiers == shortcut.modifiers }) {
+            if let other = shortcuts.first(where: { $0.key != action && $0.value.hasSameKeys(as: shortcut) }) {
                 issue = "\(shortcut.label) already runs “\(other.key.label)”."
                 return
             }
             if shortcut == shortcuts[action] { return }
         }
         do {
-            if action == .fullscreen {
-                if policy.enabled && accessibilityGranted { try hotkeys.assign(shortcut, to: action) }
-                policy.fullscreenShortcut = shortcut
+            if action == .fullscreen || action == .controls {
+                if policy.enabled && (accessibilityGranted || action == .controls) {
+                    try hotkeys.assign(shortcut, to: action)
+                }
+                if action == .fullscreen { policy.fullscreenShortcut = shortcut }
+                else { policy.controlsShortcut = shortcut }
+                syncWindowShortcuts()
             } else {
                 let data = try shortcut.map { try PropertyListEncoder().encode($0) }
                 try hotkeys.assign(shortcut, to: action)

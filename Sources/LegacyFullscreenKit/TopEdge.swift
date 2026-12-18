@@ -1,6 +1,7 @@
 import AppKit
+import FullscreenAppKit
 
-/// Only the active fullscreen window participates. All pointer events remain local and unmodified.
+/// Only the active fullscreen window participates. Pointer tracking stays local.
 @MainActor
 final class TopEdge {
     private weak var window: NSWindow?
@@ -17,6 +18,9 @@ final class TopEdge {
     private var monitor: Any?
     private var settling: Task<Void, Never>?
     private var forcingReveal = false
+    private var keyboardReveal = false
+    private var raisedControls = false
+    private var reachedControls = false
     private var permitted = false
     private var active = false
     private var opaque = true
@@ -68,6 +72,7 @@ final class TopEdge {
     func stop() {
         guard active else { return }
         active = false
+        retractControls()
         endOverride()
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
@@ -93,6 +98,10 @@ final class TopEdge {
     }
 
     private func evaluateZone(_ point: CGPoint) {
+        if keyboardReveal, bounds.contains(point) {
+            if point.y <= bounds.minY + topDepth { reachedControls = true }
+            if !reachedControls { return }
+        }
         guard point.y <= bounds.minY + topDepth, bounds.contains(point) else {
             guard permitted || originalOptions != nil else { return }
             push.reset()
@@ -132,17 +141,47 @@ final class TopEdge {
         guard active, window?.isKeyWindow == true, NSApp.isActive,
               let point = CGEvent(source: nil)?.location, bounds.contains(point),
               point.y - bounds.minY < 1 else { return }
+        reveal()
+    }
+
+    func revealFromKeyboard() {
+        guard active, window?.isKeyWindow == true, NSApp.isActive, NSEvent.pressedMouseButtons == 0 else { return }
+        if keyboardReveal {
+            endOverride()
+            awaitRetraction()
+            return
+        }
+        reveal(fromKeyboard: true)
+    }
+
+    private func retractControls() {
+        if raisedControls, let window { _ = LFSRevealWindowControls(window, false) }
+        raisedControls = false
+    }
+
+    private func reveal(fromKeyboard: Bool = false) {
+        guard !permitted else { return }
         push.reset()
         permitted = true
+        reachedControls = false
         releaseMenu()
         showToolbar()
         setBackdrop(opaque: true)
-        forcingReveal = menu.beginReveal(on: display)
+        forcingReveal = menu.beginReveal(on: display, keyboard: fromKeyboard) { [weak self] in
+            guard let self, self.active else { return }
+            self.forcingReveal = false
+            self.keyboardReveal = false
+            self.awaitRetraction()
+        }
+        keyboardReveal = forcingReveal && fromKeyboard
+        if keyboardReveal, let window { raisedControls = LFSRevealWindowControls(window, true) }
+        if !forcingReveal { awaitRetraction() }
     }
 
     private func endOverride() {
         if forcingReveal { menu.endReveal(on: display) }
         forcingReveal = false
+        keyboardReveal = false
     }
 
     private func awaitRetraction() {
@@ -163,6 +202,7 @@ final class TopEdge {
     }
 
     private func finishRetraction() {
+        retractControls()
         settling?.cancel()
         settling = nil
         permitted = false

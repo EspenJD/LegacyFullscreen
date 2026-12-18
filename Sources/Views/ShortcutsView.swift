@@ -12,10 +12,13 @@ struct ShortcutsView: View {
                 row(.settings)
                 row(.toggle)
             }
-            Section(controller.accessibilityGranted ? "All applications" : "Integrated applications") {
+            Section("Fullscreen") {
                 row(.fullscreen)
+                row(.controls)
+                Toggle("Override green fullscreen button", isOn: $controller.policy.overrideGreenButton)
+                    .help("Turn off to keep standard fullscreen for the green button. Use the shortcut to extend a window.")
                 if !controller.accessibilityGranted {
-                    LabeledContent("Shortcut in other apps") {
+                    LabeledContent("Control other windows") {
                         Button(WindowControl.permissionAction, action: controller.requestAccess)
                             .help("Privacy & Security → \(WindowControl.permissionName)")
                     }

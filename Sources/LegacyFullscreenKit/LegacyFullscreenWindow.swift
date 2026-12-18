@@ -40,6 +40,7 @@ open class LegacyFullscreenWindow: NSWindow {
     private var previousInset: CGFloat?
     private weak var insetOwner: NSView?
     private var entered = false
+    private var requested = false
     private var leaving = false
     private var appID: String { Bundle.main.bundleIdentifier ?? "" }
     private let logger = Logger(subsystem: FullscreenPolicy.controllerID, category: "NativeWindow")
@@ -120,13 +121,14 @@ open class LegacyFullscreenWindow: NSWindow {
         let available = readPolicy()
         var next = available ?? FullscreenPolicy()
         if available == nil { next.enabled = false }
-        let nextMode = next.mode(for: appID)
+        if next.mode(for: appID) == .exclude { requested = false }
+        let nextMode = next.mode(for: appID, requested: requested)
         if next == policy && mode == nextMode { return }
         let previousMode = mode
         let delayChanged = policy.delayMilliseconds != next.delayMilliseconds
         policy = next
         mode = nextMode
-        if available != nil, localPolicy == nil, !policy.rememberFullscreen || mode == .exclude,
+        if available != nil, localPolicy == nil, !policy.rememberFullscreen || policy.mode(for: appID) == .exclude,
            let restorationKey { UserDefaults.standard.removeObject(forKey: restorationKey) }
         guard entered, !leaving else { return }
         if previousMode != mode {
@@ -152,12 +154,27 @@ open class LegacyFullscreenWindow: NSWindow {
     }
 
     open override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard mode != .exclude, isKeyWindow, let screen, DisplayLayout(screen)?.eligible == true,
-              policy.fullscreenShortcut?.matches(event) == true else {
+        guard policy.mode(for: appID) != .exclude, isKeyWindow,
+              let screen, DisplayLayout(screen)?.eligible == true else {
             return super.performKeyEquivalent(with: event)
         }
-        if !event.isARepeat { toggleFullScreen(nil) }
-        return true
+        if policy.fullscreenShortcut?.matches(event) == true {
+            if !event.isARepeat { toggleRequestedFullscreen() }
+            return true
+        }
+        if let session, policy.controlsShortcut?.matches(event) == true {
+            if !event.isARepeat { session.revealFromKeyboard() }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func toggleRequestedFullscreen() {
+        if !styleMask.contains(.fullScreen) {
+            requested = true
+            refreshPolicy()
+        }
+        toggleFullScreen(nil)
     }
 
     @objc private func willEnter() {
@@ -271,6 +288,8 @@ open class LegacyFullscreenWindow: NSWindow {
     @objc private func didExit() {
         closing()
         leaving = false
+        requested = false
+        refreshPolicy()
         fullscreenState = .windowed
         priorFrame = nil
         if let restorationKey { UserDefaults.standard.removeObject(forKey: restorationKey) }
@@ -314,9 +333,9 @@ open class LegacyFullscreenWindow: NSWindow {
     /// Call after showing a stable, identified window when its application launches.
     public func restoreFullscreenIfNeeded() {
         refreshPolicy()
-        guard let restorationKey, policy.rememberFullscreen, mode != .exclude,
+        guard let restorationKey, policy.rememberFullscreen, policy.mode(for: appID) != .exclude,
               UserDefaults.standard.bool(forKey: restorationKey), !styleMask.contains(.fullScreen),
               let screen, DisplayLayout(screen)?.eligible == true, isVisible else { return }
-        toggleFullScreen(nil)
+        toggleRequestedFullscreen()
     }
 }

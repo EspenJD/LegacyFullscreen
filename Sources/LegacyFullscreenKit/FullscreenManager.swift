@@ -23,7 +23,14 @@ public final class FullscreenManager: NSObject {
     private var connected = Set<UInt64>()
     private var declined = Set<String>()
     private var activeSpace: UInt64?
-    private var edge: SystemTopEdge?
+    private var pending: FullscreenRequest?
+    private var toolbarLookup: Task<Void, Never>?
+    private var detectedToolbar: (home: NativeSpaces.Home, id: CGWindowID)?
+    private var edge: SystemTopEdge? {
+        didSet {
+            if oldValue?.lease != edge?.lease { didChange?() }
+        }
+    }
     private let restoration = FullscreenRestoration()
     public private(set) var motionFilterFailed = false
 
@@ -33,6 +40,7 @@ public final class FullscreenManager: NSObject {
         self.policy = policy
         native?.menu.recoverInterruptedReveal()
         restoration.onError = { [weak self] in self?.result($0) }
+        restoration.onRequest = { [weak self] in self?.requested($0) }
         restoration.update(policy)
         if let data = UserDefaults.standard.data(forKey: Self.leaseKey) {
             do {
@@ -61,7 +69,11 @@ public final class FullscreenManager: NSObject {
         self.policy = policy
         if policy.delayMilliseconds != previous.delayMilliseconds { edge?.updateDelay(policy.delayMilliseconds) }
         guard policy.enabled != previous.enabled || policy.defaultMode != previous.defaultMode
-                || policy.overrides != previous.overrides || policy.rememberFullscreen != previous.rememberFullscreen else { return }
+                || policy.overrides != previous.overrides || policy.rememberFullscreen != previous.rememberFullscreen
+                || policy.overrideGreenButton != previous.overrideGreenButton else { return }
+        if !policy.enabled || policy.defaultMode != previous.defaultMode || policy.overrides != previous.overrides {
+            pending = nil
+        }
         restoration.update(policy)
         declined.removeAll()
         changed()
@@ -69,6 +81,8 @@ public final class FullscreenManager: NSObject {
 
     public func stop() {
         running = false
+        pending = nil
+        resetToolbarLookup()
         restoration.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
@@ -94,17 +108,38 @@ public final class FullscreenManager: NSObject {
     /// Integrated windows handle the configured key locally. Release the
     /// global registration while those or excluded apps are frontmost.
     public var needsFullscreenHotKey: Bool {
-        guard running, let app = NSWorkspace.shared.frontmostApplication else { return false }
+        guard running, policy.enabled, let app = NSWorkspace.shared.frontmostApplication,
+              app.activationPolicy == .regular, native?.panel() != nil else { return false }
         return shouldExtend(app)
+    }
+
+    public var needsControlsHotKey: Bool {
+        running && policy.enabled && edge != nil &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == edge?.lease.pid
+    }
+
+    public func revealControls() {
+        guard needsControlsHotKey else { return }
+        edge?.revealFromKeyboard()
     }
 
     public func toggleFrontmostFullscreen() throws {
         guard running, let app = NSWorkspace.shared.frontmostApplication, shouldExtend(app) else { return }
-        try WindowControl.setFullscreen(nil, in: app)
+        if let request = try WindowControl.setFullscreen(nil, in: app) {
+            requested(request)
+        } else {
+            pending = nil
+        }
+    }
+
+    private func requested(_ request: FullscreenRequest) {
+        pending = request
+        changed()
     }
 
     @objc private func changed() {
         guard running else { return }
+        resetToolbarLookup()
         settling?.cancel()
         settling = nil
         if !policy.enabled && leases.isEmpty { return }
@@ -124,6 +159,30 @@ public final class FullscreenManager: NSObject {
         }
     }
 
+    private func resetToolbarLookup() {
+        toolbarLookup?.cancel()
+        toolbarLookup = nil
+        detectedToolbar = nil
+    }
+
+    // Only the unusual larger gap needs an AX lookup. Let the next bounded
+    // layout check re-read both rectangles and verify their exact alignment.
+    private func identifyToolbar(_ home: NativeSpaces.Home) {
+        guard toolbarLookup == nil, WindowControl.granted else { return }
+        toolbarLookup = Task { [weak self] in
+            let id = await TrafficLights().toolbarID(for: home)
+            guard !Task.isCancelled, let self else { return }
+            self.toolbarLookup = nil
+            if let id { self.detectedToolbar = (home, id) }
+        }
+    }
+
+    private func toolbarFrame(_ id: CGWindowID?, in home: NativeSpaces.Home) -> CGRect? {
+        guard let id, id != home.window,
+              let info = WindowControl.geometry(of: id, owner: home.pid), info.alpha == 1 else { return nil }
+        return info.frame
+    }
+
     @discardableResult
     private func reconcile(final: Bool) -> Bool {
         guard let native else { result("Native Space controls unavailable"); return true }
@@ -137,6 +196,8 @@ public final class FullscreenManager: NSObject {
         let panel = policy.enabled && !homes.isEmpty ? native.panel() : nil
         var active: UInt64?
         var settled = true
+        let now = ProcessInfo.processInfo.systemUptime
+        if let pending, final || now - pending.issued >= 3 { self.pending = nil }
         declined.formIntersection(homes.map(\.uuid))
         for lease in leases.values where !homes.contains(where: { $0.id == lease.space && $0.uuid == lease.uuid }) {
             forget(lease)
@@ -187,10 +248,17 @@ public final class FullscreenManager: NSObject {
                 settled = false
                 continue
             }
-            // If the process quit during a reveal, the menu already has its
-            // normal reservation. Measure the live window again on this launch.
+            // A shortcut belongs to this exact Space until the window exits.
+            let requested = lease?.requested == true || pending?.matches(home, now: now) == true
+            guard policy.overrideGreenButton || requested else {
+                if let lease { restore(lease, native: native) }
+                if home.current { result("System fullscreen · green button") }
+                continue
+            }
+            // Re-measure a released reservation, including older journals
+            // that gave the menu its own row during a reveal.
             let reconnecting = recovered.remove(home.id) != nil
-            let released = connected.contains(home.id) && !(edge?.space == home.id && edge?.showingControls == true)
+            let released = connected.contains(home.id)
             if top == 0, reconnecting || released, let interrupted = lease {
                 restore(interrupted, native: native)
                 lease = nil
@@ -211,12 +279,8 @@ public final class FullscreenManager: NSObject {
                 print("SPACE \(home.id) active=\(home.current) top=\(top) window=\(layout.window) tile=\(layout.tile)")
             }
             if let lease {
-                if top == 0, edge?.lease == lease, edge?.showingControls == true {
-                    if home.current { active = home.id }
-                    continue
-                }
                 guard lease.owns(space: home.id, uuid: home.uuid, top: top),
-                      layout.matches(reservation: lease.top) else {
+                      layout.matches(reservation: lease.top, toolbar: toolbarFrame(lease.pinnedToolbar, in: home)) else {
                     if final {
                         restore(lease, native: native)
                         declined.insert(home.uuid)
@@ -241,7 +305,12 @@ public final class FullscreenManager: NSObject {
                 continue
             }
             guard home.current else { continue }
-            guard let offset = layout.topReservation else {
+            var toolbar: CGWindowID?
+            if layout.mayHavePinnedToolbar, app.isActive {
+                if detectedToolbar?.home == home { toolbar = detectedToolbar?.id }
+                if toolbar == nil, !final { identifyToolbar(home) }
+            }
+            guard let offset = layout.reservation(including: toolbarFrame(toolbar, in: home)) else {
                 if layout.usesCompatibilityMode { result("Camera compatibility mode") }
                 else if top != 0 { result("Existing top reservation") }
                 else if final && layout.window == layout.display { result("Already full height") }
@@ -251,7 +320,9 @@ public final class FullscreenManager: NSObject {
             }
             guard !final else { result("Window still entering fullscreen"); continue }
             let claim = SpaceLease(space: home.id, uuid: home.uuid, tile: tile,
-                                   pid: home.pid, window: home.window, top: offset)
+                                   pid: home.pid, window: home.window, top: offset,
+                                   requested: requested ? true : nil, pinnedToolbar: toolbar)
+            if pending?.matches(home, now: now) == true { pending = nil }
             leases[home.id] = claim
             native.setTop(offset, in: home.id)
             guard native.menu.setBackdrop(in: home.id, opaque: false) else {
@@ -261,7 +332,7 @@ public final class FullscreenManager: NSObject {
             }
             settled = false
         }
-        return settled
+        return settled && pending == nil
     }
 
     private func shouldExtend(_ app: NSRunningApplication) -> Bool {

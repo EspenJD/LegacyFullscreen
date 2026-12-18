@@ -11,6 +11,7 @@ final class FullscreenRestoration: NSObject {
     private var saved = Set<String>()
     private var policy = FullscreenPolicy()
     var onError: ((String) -> Void)?
+    var onRequest: ((FullscreenRequest) -> Void)?
 
     override init() {
         super.init()
@@ -112,7 +113,9 @@ final class FullscreenRestoration: NSObject {
                       !app.isTerminated else { return }
                 guard app.isFinishedLaunching, app.isActive else { continue }
                 do {
-                    try WindowControl.setFullscreen(true, in: app)
+                    if let request = try WindowControl.setFullscreen(true, in: app) {
+                        self.onRequest?(request)
+                    }
                     self.saved.remove(id)
                     self.persist()
                     return

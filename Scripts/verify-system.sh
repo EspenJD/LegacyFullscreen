@@ -2,6 +2,10 @@
 # Run an independent AppKit process. No kit, plug-in, simulated input or display capture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if (( $# > 1 )) || [[ $# == 1 && "$1" != --controls ]]; then
+    echo "Usage: Scripts/verify-system.sh [--controls]" >&2
+    exit 2
+fi
 if ! pgrep -x LegacyFullscreen >/dev/null; then
     echo "Start LegacyFullscreen and enable Behind camera for all apps first." >&2
     exit 1
@@ -34,9 +38,12 @@ xcrun swiftc -swift-version 6 -parse-as-library -O Verification/StockWindow.swif
 codesign --force --timestamp=none --sign - "$fixture"
 codesign --verify --strict "$fixture"
 echo "Keep the pointer below the menu bar while the test switches Spaces."
+if [[ "${1:-}" == --controls ]]; then
+    echo "When the window asks, press the menu shortcut once. Leave the pointer still."
+fi
 report="$output/stock-window.log"
 : > "$report"
 env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-    /bin/zsh -lc 'exec /usr/bin/open -n -W --stdout "$1" --stderr "$1" "$2"' check "$report" "$fixture"
+    /bin/zsh -lc 'exec /usr/bin/open -n -W --stdout "$1" --stderr "$1" "$2" --args "${@:3}"' check "$report" "$fixture" "$@"
 cat "$report"
 grep -q '^PASS ' "$report"

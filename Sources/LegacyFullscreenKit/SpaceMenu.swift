@@ -99,16 +99,18 @@ final class SpaceMenu {
         UserDefaults.standard.removeObject(forKey: revealKey)
     }
 
-    func beginReveal(on display: CGDirectDisplayID) -> Bool {
+    func beginReveal(on display: CGDirectDisplayID, keyboard: Bool = false,
+                     onExpiry: (@MainActor () -> Void)? = nil) -> Bool {
         guard overrideDisplay == nil, visibility(connection(), display) == 0 else { return false }
         overrideDisplay = display
         UserDefaults.standard.set(Int(display), forKey: revealKey)
         setVisibility(connection(), display, 1)
-        // Hand off to AppKit as soon as the real menu has finished sliding in.
-        // A stationary pointer can keep it open without a display-wide override.
+        // A push hands off to AppKit after the slide. The keyboard can
+        // release earlier on a second press, pointer departure or deactivation.
         release = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            do { try await Task.sleep(for: keyboard ? .seconds(4) : .milliseconds(220)) } catch { return }
             self?.endReveal(on: display)
+            onExpiry?()
         }
         return true
     }

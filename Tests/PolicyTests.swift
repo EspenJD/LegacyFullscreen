@@ -3,6 +3,50 @@ import Testing
 @testable import LegacyFullscreenKit
 
 struct PolicyTests {
+    @Test func shortcutOnlyStillHonorsAppAndEnableSettings() {
+        var policy = FullscreenPolicy()
+        #expect(policy.overrideGreenButton)
+        #expect(policy.mode(for: "editor", requested: false) == .extend)
+        policy.overrideGreenButton = false
+        policy.overrides = ["system": .exclude, "native": .protect]
+        #expect(policy.mode(for: "editor", requested: false) == .exclude)
+        #expect(policy.mode(for: "editor", requested: true) == .extend)
+        #expect(policy.mode(for: "native", requested: false) == .exclude)
+        #expect(policy.mode(for: "native", requested: true) == .protect)
+        #expect(policy.mode(for: "system", requested: true) == .exclude)
+        policy.enabled = false
+        #expect(policy.mode(for: "editor", requested: true) == .exclude)
+    }
+
+    @Test func migratesOldShortcutsWithoutOverwritingOrReassigningClearedKeys() throws {
+        struct OldSettings: Encodable {
+            var enabled = true
+            var defaultMode = FullscreenPolicy.Mode.extend
+            var overrides = ["player": FullscreenPolicy.Mode.exclude]
+            var delayMilliseconds = 310
+            var fullscreenShortcut: Shortcut?
+            var rememberFullscreen = true
+            var animateEntry = false
+        }
+        let encoder = PropertyListEncoder()
+        let decoder = PropertyListDecoder()
+        var policy = try decoder.decode(FullscreenPolicy.self, from: encoder.encode(OldSettings()))
+        #expect(policy.overrideGreenButton)
+        #expect(policy.fullscreenShortcut?.label == "⌃⇧⌘F")
+        #expect(policy.controlsShortcut?.label == "⌃⇧⌘M")
+        #expect(policy.overrides["player"] == .exclude)
+        #expect(policy.rememberFullscreen && !policy.animateEntry && policy.delayMilliseconds == 310)
+        let conflict = OldSettings(fullscreenShortcut: .controls)
+        let migrated = try decoder.decode(FullscreenPolicy.self, from: encoder.encode(conflict))
+        #expect(migrated.fullscreenShortcut == .controls)
+        #expect(migrated.controlsShortcut == nil)
+        policy.overrideGreenButton = false
+        policy.fullscreenShortcut = nil
+        policy.controlsShortcut = nil
+        let saved = try decoder.decode(FullscreenPolicy.self, from: encoder.encode(policy))
+        #expect(saved == policy)
+    }
+
     @Test func overridesAndDisable() {
         var policy = FullscreenPolicy()
         #expect(policy.mode(for: "other") == .extend)

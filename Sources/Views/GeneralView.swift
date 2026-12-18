@@ -27,6 +27,8 @@ struct GeneralView: View {
                         Text(mode == .protect ? "Protect controls (integrated only)" : mode.label).tag(mode)
                     }
                 }
+                Toggle("Override green fullscreen button", isOn: $controller.policy.overrideGreenButton)
+                    .help("Turn off to keep standard fullscreen for the green button. Use the shortcut to extend a window.")
                 Toggle(controller.accessibilityGranted ? "Remember fullscreen between launches" : "Remember fullscreen in integrated windows",
                        isOn: $controller.policy.rememberFullscreen)
                 Toggle("Animate integrated windows", isOn: $controller.policy.animateEntry)

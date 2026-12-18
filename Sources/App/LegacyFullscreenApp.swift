@@ -93,6 +93,7 @@ final class LegacyFullscreenApp: LegacyFullscreenDelegate, NSApplicationDelegate
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        controller.refreshAccess()
         menu.removeAllItems()
         let text = controller.policy.enabled ? "Disable LegacyFullscreen" : "Enable LegacyFullscreen"
         menu.addItem(withTitle: text, action: #selector(toggleEnabled), keyEquivalent: "").target = self

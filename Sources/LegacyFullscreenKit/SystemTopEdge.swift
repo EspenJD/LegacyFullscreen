@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 
 /// Mouse motion for the one foreground, extended Space. There is no subscription
-/// to keys, clicks, scroll wheels or drags, and the cursor is never repositioned.
+/// to keys, clicks, scroll wheels or drags. Keyboard reveal never moves the cursor.
 @MainActor
 final class SystemTopEdge {
     let lease: SpaceLease
@@ -17,11 +17,15 @@ final class SystemTopEdge {
     private var monitor: Any?
     private var retracting: Task<Void, Never>?
     private var waitingForMenu: Task<Void, Never>?
+    private var placement: Task<Void, Never>?
+    private let lights = TrafficLights()
+    private var keyboardReveal = false
+    private var reachedControls = false
+    private var controlsHeight: CGFloat = 0
     private var permitted = false
     private var forcingReveal = false
     private var running = false
     private var inTrigger = false
-    private(set) var showingControls = false
     private let trace = CommandLine.arguments.contains("--trace-fullscreen")
 
     var filtersMotion: Bool { tap != nil }
@@ -79,9 +83,9 @@ final class SystemTopEdge {
         if let tap { CFMachPortInvalidate(tap) }
         source = nil
         tap = nil
-        releaseOverride()
-        if !restoringLayout && permitted { finishRetraction() }
-        permitted = false
+        placement?.cancel()
+        lights.restoreBeforeLayoutChange()
+        if permitted { finishRetraction(restoringLayout: restoringLayout) }
     }
 
     private func installTap() {
@@ -117,7 +121,16 @@ final class SystemTopEdge {
         // edge. It reads the real pointer location when processing the event.
         let trigger = inside && depth <= 4
         if permitted {
-            if !inside || depth > panel.menuHeight + 10 {
+            if keyboardReveal {
+                if trigger && !inTrigger {
+                    // The app may now animate a previously transparent toolbar.
+                    placeControls(fromKeyboard: false)
+                }
+                inTrigger = trigger
+                if inside && depth <= panel.menuHeight + max(controlsHeight, 10) { reachedControls = true }
+                if inside && !reachedControls { return false }
+            }
+            if !inside || depth > panel.menuHeight + max(controlsHeight, 10) {
                 releaseOverride()
                 observeRetraction()
             }
@@ -145,10 +158,24 @@ final class SystemTopEdge {
         return !permitted
     }
 
+    private var isCurrent: Bool {
+        running && NSWorkspace.shared.frontmostApplication?.processIdentifier == lease.pid &&
+            native.homes()?.contains(where: { $0.current && $0.matches(lease) && panel.contains($0) }) == true &&
+            menu.tileIDs(in: space) == [lease.tile] && native.reservedTop(in: space) == lease.top
+    }
+
+    func revealFromKeyboard() {
+        guard isCurrent, NSEvent.pressedMouseButtons == 0 else { return }
+        if keyboardReveal {
+            releaseOverride()
+            observeRetraction()
+            return
+        }
+        allow(force: true, fromKeyboard: true)
+    }
+
     private func allowPush() {
-        guard running, NSWorkspace.shared.frontmostApplication?.processIdentifier == lease.pid,
-              native.homes()?.contains(where: { $0.current && $0.matches(lease) && panel.contains($0) }) == true,
-              menu.tileIDs(in: space) == [lease.tile],
+        guard isCurrent,
               let point = CGEvent(source: nil)?.location,
               panel.bounds.contains(point), point.y - panel.bounds.minY < 1 else { return }
         let last = heldMove
@@ -156,7 +183,7 @@ final class SystemTopEdge {
         // AppKit needs a real edge move to keep its toolbar and menu present
         // when the user stops just before expiry. Return only the final held
         // move, unmodified, and only at its original position in the same Space.
-        if let last, last.type == .mouseMoved, last.location == point, showingControls,
+        if let last, last.type == .mouseMoved, last.location == point, permitted,
            CGEvent(source: nil)?.location == point {
             last.post(tap: .cgSessionEventTap)
         }
@@ -178,36 +205,70 @@ final class SystemTopEdge {
         }
     }
 
-    private func allow(force: Bool) {
+    private func allow(force: Bool, fromKeyboard: Bool = false) {
         guard !permitted else { return }
         resetPush()
         inTrigger = false
         permitted = true
-        // AppKit anchors its detached traffic lights to the tile, so the
-        // unadjusted tile must be in place while the menu occupies the top row.
-        if native.reservedTop(in: space) == lease.top {
-            native.setTop(0, in: space)
-            showingControls = true
-        }
+        reachedControls = false
         _ = menu.setBackdrop(in: space, opaque: true)
-        if force { forcingReveal = menu.beginReveal(on: panel.id) }
+        if force {
+            forcingReveal = menu.beginReveal(on: panel.id, keyboard: fromKeyboard) { [weak self] in
+                guard let self, self.running else { return }
+                self.forcingReveal = false
+                self.keyboardReveal = false
+                self.observeRetraction()
+            }
+            keyboardReveal = forcingReveal && fromKeyboard
+            if !forcingReveal { observeRetraction() }
+        }
+        placeControls(fromKeyboard: fromKeyboard)
         if trace { print("SHOW \(space) forced=\(forcingReveal)") }
+    }
+
+    private func placeControls(fromKeyboard: Bool) {
+        guard WindowControl.granted else { return }
+        placement?.cancel()
+        placement = Task { [weak self] in
+            // Wait until AppKit is done positioning the child. A keyboard
+            // reveal may start the toolbar a little later than the menu.
+            var moves = 0
+            for _ in 0..<18 {
+                do { try await Task.sleep(for: .milliseconds(moves == 0 ? 32 : 64)) } catch { return }
+                guard let self, self.running, self.permitted else { return }
+                guard self.menu.revealAmount(in: self.space) >= 0.999 else { continue }
+                guard self.isCurrent else { return }
+                let result = await self.lights.place(self.lease, on: self.panel.bounds,
+                    menuHeight: self.panel.menuHeight, fromKeyboard: fromKeyboard)
+                guard !Task.isCancelled, self.running, self.permitted else { return }
+                if self.trace { print("CONTROLS \(self.space) \(result)") }
+                switch result {
+                case .placed(let height): self.controlsHeight = height; return
+                case .moved:
+                    moves += 1
+                    if moves == 3 { return }
+                case .animating: continue
+                case .unavailable: return
+                }
+            }
+        }
     }
 
     private func releaseOverride() {
         guard forcingReveal else { return }
         menu.endReveal(on: panel.id)
         forcingReveal = false
+        keyboardReveal = false
     }
 
-    private func finishRetraction() {
-        if showingControls, native.reservedTop(in: space) == 0,
-           native.menu.tileIDs(in: space) == [lease.tile] {
-            native.setTop(lease.top, in: space)
-        }
-        showingControls = false
+    private func finishRetraction(restoringLayout: Bool = false) {
+        placement?.cancel()
+        placement = nil
+        if running { Task { [lights] in await lights.restore() } }
+        releaseOverride()
         permitted = false
-        _ = menu.setBackdrop(in: space, opaque: false)
+        inTrigger = false
+        if !restoringLayout { _ = menu.setBackdrop(in: space, opaque: false) }
         if trace { print("HIDE \(space)") }
     }
 

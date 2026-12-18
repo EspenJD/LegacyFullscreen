@@ -38,6 +38,10 @@ final class DocumentPresenter: LegacyFullscreenDelegate {
 
 Use the existing green button or `window.toggleFullScreen(nil)`. Call `restoreFullscreenIfNeeded()` only on initial presentation. The kit never relaunches another process. An app with its own state restoration can omit this call.
 
+The window handles `fullscreenShortcut` and `controlsShortcut` locally. Both can be changed or cleared. With `overrideGreenButton` off, ordinary AppKit entry keeps system fullscreen. The configured fullscreen shortcut requests extension for this window until exit. Disable a shortcut by assigning `nil`.
+
+Keyboard reveal leaves the pointer in place. In an integrated window the kit checks the AppKit fullscreen companion controller's method signatures before requesting the real toolbar and menu. If those methods are unavailable the menu still opens. The toolbar can then follow a physical push at the edge. Neither action changes the document frame.
+
 ## Choose a policy source
 
 By default, a window follows the running LegacyFullscreen controller. Add the following integer to your app’s Info.plist after adopting and testing the window class. This key tells the controller to leave the entire app’s Space reservations to the integration. Every fullscreen window in that app needs to use the integrated class for extension.
