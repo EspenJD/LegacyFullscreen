@@ -49,7 +49,7 @@ swift test --scratch-path .build/swift
 ./Scripts/verify-native.sh
 ```
 
-Keep the controller running with the default layout. The system check compiles a separate stock NSWindow executable with no link to LegacyFullscreenKit. It verifies the actual content size, unchanged screen geometry and restored window. The native check runs five cycles with the embedded test app. Close the bundled test window before running it. Both checks briefly switch Spaces and send no key presses or pointer movements.
+Keep the controller running with the default layout and close the bundled test window. The system check builds and ad hoc signs a separate AppKit test app with no link to LegacyFullscreenKit. Launch Services opens it for one cycle. The test verifies the actual content size, unchanged screen geometry and restored window. The native check runs five cycles with the embedded test app. Both checks briefly switch Spaces and send no key presses or pointer movements.
 
 ## Privacy and distribution
 
