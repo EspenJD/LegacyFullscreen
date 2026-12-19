@@ -64,6 +64,21 @@ Leaving File open for more than a second and pressing Escape with the pointer in
 
 The release test host recorded 1,492 Helium frame samples across a held push and a rapid return sequence. All were 982 pt high, at either y = 0 or y = 33 pt. The sequence used return intervals of 35, 60, 90, 140, 225 and 380 ms. All twelve pushes exposed the controls, and all twelve returns or departures restored the original position.
 
+### Installed 0.3.3, build 6
+
+After the macOS grant, Diagnostics reported **Allowed**, **Push at top edge** and **250 ms**. The installed app was the only controller for these checks. The tests used generated pointer and keyboard input on the built-in display.
+
+| Check | Observed result |
+| --- | --- |
+| Helium with auto-hide | 12 of 12 pushes exposed the controls. All 12 departures or returns restored y = 0. All 1,487 frame samples kept the document at 982 pt high. |
+| Helium in both toolbar layouts | The native green button exited fullscreen and restored the original 1448 × 905 pt window in each layout. |
+| Zen with auto-hide | The document stayed at y = 0. The green button exited fullscreen and restored the original 1512 × 949 pt window. |
+| Switch between Helium and Zen with the pointer at the edge | Both menus had a solid backdrop. Each app's actual buttons were reachable below it. |
+| Keyboard and dropdown dismissal | The menu shortcut left the pointer unchanged in all 570 Helium and 550 Zen samples. Escape dismissed Helium's File menu and restored the window position. |
+| Plain AppKit window and hidden or pinned toolbar | All document frames stayed fixed during reveal. Parking, a brief push and a sustained push matched the fullscreen Dock. |
+
+The installed test window completed five native fullscreen cycles. All five restored the original frame. The browser fixtures left no menu visibility override or pending slide on exit. This run verified the two browser versions above. Other custom toolbars can expose different Accessibility hierarchies.
+
 An Accessibility resize alone reported success and left the 33 pt gap intact, including in a run with 64 requests during entry. Changing the proposed content size, forcing a late frame change or removing only the black backdrop also failed to extend a stock window. Display compatibility mode changed the usable panel. None of those techniques is used for sizing.
 
 [Integrated windows](Integration.md) handle their own AppKit tile calculation and toolbar. The controller skips apps that declare that integration to avoid applying the same expansion twice.
