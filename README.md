@@ -2,7 +2,7 @@
 
 LegacyFullscreen extends native macOS fullscreen windows to the top of a notched MacBook display. The window fills both sides of the camera. The real menu bar appears over the content without changing the window size. Mission Control, Space switching and the Dock stay under macOS control.
 
-**All apps are enabled by default.** The controller adjusts the native fullscreen Space. Ordinary apps require no change or plug-in. Tests on macOS 27.3 covered TextEdit, Preview, QuickTime Player, Visual Studio Code and a standalone AppKit executable. See [hardware results and limits](Docs/Verification.md).
+**All apps are enabled by default.** The controller adjusts the native fullscreen Space. Ordinary apps require no change or plug-in. Tests on macOS 27.3 covered Zen, TextEdit, Preview, QuickTime Player, Visual Studio Code and a standalone AppKit executable. See [hardware results and limits](Docs/Verification.md).
 
 The deployment target is macOS 26 or newer. This personal build uses private SkyLight and AppKit interfaces. A macOS update can change them. Repeat the display check after updating.
 
@@ -11,7 +11,7 @@ The deployment target is macOS 26 or newer. This personal build uses private Sky
 1. Open LegacyFullscreen. Use the diagonal arrows in the menu bar to open Settings.
 2. In General, leave **Default layout** on **Behind camera**. Put a TextEdit document on the built-in display and click its green button. Full height works immediately.
 3. For the Dock-style push, [set up access for other apps](#access-for-other-apps). Until access is granted, ordinary apps use macOS hover.
-4. With push enabled, touch the top edge and stop. The menu stays hidden. Keep pushing upward to show the menu and window controls. Move away to hide them. The document keeps its size throughout.
+4. With push enabled, touch the top edge and stop. The menu stays hidden. Push farther upward for about a quarter of a second to show the menu and window controls with the default Dock timing. Move down onto the controls to use them. Move back into the document to hide them. The document keeps its size throughout.
 5. Use **Disable LegacyFullscreen** or quit to restore the normal layout. The current fullscreen Space stays open.
 
 The controller requires a single native fullscreen tile with a measurable camera-band gap. It leaves external displays, mirroring, Split View, [camera compatibility scaling](https://support.apple.com/en-us/102125) and custom borderless windows alone. The camera itself still covers the center of the top band. An app can also choose to keep its own controls or media inset.
@@ -34,6 +34,8 @@ Change or clear the shortcuts in **Settings → Shortcuts**. Existing custom ful
 On macOS 27.3, **Open Privacy Settings…** in General takes you to **System Settings → Privacy & Security → System & App Protection Override**. A separate permission dialog may never appear. The original 0.2.0 build called this button **Request Accessibility…**.
 
 Select LegacyFullscreen. If the app is missing, click **+** and choose the installed copy. Review the access options macOS offers. Apple explains [what each level of access allows](https://support.apple.com/en-us/149699). Check the permission again after replacing a locally signed build.
+
+**After an ad hoc update**, System Settings may still list the previous build. In LegacyFullscreen, choose **Diagnostics → Refresh Diagnostics**. If it still says **Not granted** while the system lists access, open the details for LegacyFullscreen in System Settings, choose **Remove Access** and add the new installed copy. The **Live Activity** switch controls only the indicator.
 
 Standard windows can still extend automatically and show the menu by keyboard without this permission. The fullscreen shortcut in other apps, detection of pinned toolbars, placement of traffic lights, top-edge push and relaunch memory require access. If the menu covers an app's buttons, use the app's own **Exit Full Screen** command.
 
@@ -78,7 +80,9 @@ To check a complete menu reveal, run `./Scripts/verify-system.sh --controls`. Le
 
 ## Privacy and distribution
 
-Layout uses Space and window geometry. The controller reads app metadata and Dock timing preferences locally. While an extended window is in front, the push filter observes mouse movement and withholds move events in the top four points. A successful push releases the final move at its original position, after verifying the active app, window and Space. The filter never repositions the pointer, records keys or intercepts clicks. Cross-app shortcuts use registered hotkeys. The controls shortcut is active only for the foreground extended Space. Accessibility lets the controller position the app’s existing detached title bar below the menu.
+Layout uses Space and window geometry. The controller reads app metadata and Dock timing preferences locally. While an extended window is in front, the push filter withholds ordinary pointer moves in the top five points. Only the outermost point starts a push. The cursor follows the coordinates of the withheld moves. A successful push releases the final move at its original position after verifying the active app, window and Space. Drag events can cancel a push or dismiss the menu and always pass through. The filter never records keys or intercepts clicks. The menu shortcut does not move the cursor.
+
+Cross-app shortcuts use registered hotkeys. The controls shortcut is active only for the foreground extended Space. Accessibility lets the controller position the app’s existing detached title bar below the menu and restore its position on dismissal.
 
 The controller saves active reservation identifiers for recovery. Relaunch memory stores app identifiers only. It never opens a document or launches a remembered app. There is no screen capture, mirroring, scaling, injection, modification of installed apps or change to Dock preferences. This local ad hoc build has no Developer ID signature or notarization.
 

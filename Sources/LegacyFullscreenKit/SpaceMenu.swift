@@ -105,10 +105,12 @@ final class SpaceMenu {
         overrideDisplay = display
         UserDefaults.standard.set(Int(display), forKey: revealKey)
         setVisibility(connection(), display, 1)
-        // A push hands off to AppKit after the slide. The keyboard can
-        // release earlier on a second press, pointer departure or deactivation.
+        // Native dwell can be postponed indefinitely by movement along the
+        // edge. Keep a push visible until departure or deactivation. Only the
+        // stationary keyboard gesture needs a timer.
+        guard keyboard else { return true }
         release = Task { [weak self] in
-            do { try await Task.sleep(for: keyboard ? .seconds(4) : .milliseconds(220)) } catch { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
             self?.endReveal(on: display)
             onExpiry?()
         }

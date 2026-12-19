@@ -2,12 +2,13 @@
 
 ## What was measured
 
-Tests ran on 2026-12-18 on macOS 27.3 (26C60), Apple silicon, one built-in notched panel and the Dock at the bottom. The screen measured 1512 × 982 pt at 2× scale. The camera inset measured 32 pt. Ordinary AppKit fullscreen reserved 33 pt. The controller measures the actual gap on entry.
+Tests ran on 2026-12-18 and 2026-12-19 on macOS 27.3 (26C60), Apple silicon, one built-in notched panel and the Dock at the bottom. The screen measured 1512 × 982 pt at 2× scale. The camera inset measured 32 pt. Ordinary AppKit fullscreen reserved 33 pt. The controller measures the actual gap on entry.
 
 | Window | Native frame | Top gap | Independent check |
 | --- | --- | --- | --- |
 | Stock NSWindow, controller off | 1512 × 949 pt | 33 pt | Content height 949 pt |
 | Stock NSWindow, controller on | 1512 × 982 pt | 0 pt | Content height 982 pt, top stripe visible |
+| Zen and Little Zen, isolated profile and local page | 1512 × 982 pt | 0 pt | Same document frame with the menu and 68 pt controls shown and hidden |
 | TextEdit | 1512 × 982 pt | 0 pt | Document visible beside the camera |
 | Preview | 1512 × 982 pt | 0 pt | First row of a panel-sized image visible |
 | QuickTime Player | 1512 × 982 pt | 0 pt | First row of a panel-sized video visible |
@@ -24,7 +25,7 @@ With a pinned 66 pt toolbar, the standard document started 99 pt from the top. I
 
 ### Keyboard checks
 
-The controls shortcut briefly requests a native menu reveal. A second press releases it early. The controller never moves the pointer to trigger AppKit. The following checks used the release controller code in a separate, authorized test host restricted to each fixture. Each application stayed at 1512 × 982 pt. All 525 pointer samples per application matched the starting position.
+The controls shortcut briefly requests a native menu reveal. A second press releases it early. The shortcut leaves the pointer stationary. The following checks used the release controller code in a separate, authorized test host restricted to each fixture. Each application stayed at 1512 × 982 pt. All pointer samples matched the starting position, with 550 samples for Zen and 525 for each other application.
 
 | Application | Entry | Stationary menu shortcut |
 | --- | --- | --- |
@@ -32,6 +33,7 @@ The controls shortcut briefly requests a native menu reveal. A second press rele
 | TextEdit | ⌃⇧⌘F, green override off | Menu, transparent title bar |
 | QuickTime Player | Green button | Menu, transparent title bar |
 | Visual Studio Code | Green button | Menu, transparent title bar |
+| Zen | Green button | Menu, transparent title bar, 550 unchanged pointer samples |
 
 The Settings and bundled test windows revealed their own controls with 500 unchanged pointer samples per test. With the override off, the ordinary test window and Settings both retained 949 pt on green-button entry. The fullscreen shortcut reached 982 pt and restored the original frame on exit. Custom keys survived restarting the controller.
 
@@ -43,7 +45,7 @@ The controller responds to [Space changes](https://developer.apple.com/documenta
 2. Find the native fullscreen parent Space (type 4), its single tile (type 5), owner process and matching window. Require an unmodified tile, no existing top reservation and a full-width window aligned to the bottom. If the gap is larger than the menu band, check for a visible full-width toolbar touching the top of the document. Require the toolbar to own the focused window's native controls. Measure the remaining gap against the menu and camera heights.
 3. Ask `SLSSpaceSetEdgeReservation` to adjust only the top edge of the parent by the negative measured gap. On this panel the resulting tile runs from y = −33 to y = 982. AppKit applies its usual 33 pt inset and draws the app's own window from y = 0 to y = 982.
 4. Clear the hidden menu backdrop for that Space using `SLSTransactionSetMenuBarSystemOverrideAlpha`. Confirm both the tile and the actual window cover the expected rectangles. If the app rejects the new geometry, restore the reservation and stop trying on that Space.
-5. Leave the reservation and document untouched for the entire reveal. For an accessible detached title bar, identify the real window buttons' parent group and confirm its window ID, owner and geometry. Position that group below the menu and check the final position. On retraction, restore a displaced toolbar only if the original document and child still match. A push hands visibility back to macOS after 220 ms. Keyboard reveal lasts up to four seconds before the handoff.
+5. Leave the reservation and document untouched for the entire reveal. For an accessible detached title bar, identify the real window buttons' parent group and confirm its window ID, owner and geometry. Position that group below the menu and check the final position. On retraction, restore a displaced toolbar only if the original document, child and placed frame still match. A push keeps the menu visible while the pointer is on the menu or controls. Leaving that area or deactivating the Space releases the override. The keyboard shortcut releases it on a second press or after four seconds.
 6. On disable, exclusion or quit, release the owned reservation and restore the backdrop. On restart, reconcile any outstanding records against current Space identifiers, UUIDs, tiles and windows. Discard records for vanished Spaces. A separate record tracks a menu reveal that could outlive the process.
 
 An Accessibility resize alone reported success and left the 33 pt gap intact, including in a run with 64 requests during entry. Changing the proposed content size, forcing a late frame change or removing only the black backdrop also failed to extend a stock window. Display compatibility mode changed the usable panel. None of those techniques is used for sizing.
@@ -85,7 +87,25 @@ The tests generated motion only while the owned fixture was frontmost. They meas
 
 For 0.3.0, an authorized test host exercised the same push with a plain title bar, a hidden toolbar and a pinned toolbar. Only the child moved during reveal and dismissal. Quitting during a reveal returned the pinned toolbar to y = 33 pt and the document to y = 99 pt, verified in both AppKit and WindowServer. The installed build also passed the stationary keyboard check and default hover check without access. On the stock window the menu covered the traffic lights until the controller had access to move them.
 
-The cross-app filter sees mouse movement only while a managed app is in front. It withholds motion up to four points from the edge to prevent the earlier macOS hover. Only the outermost point participates in the push. On a successful delayed push, it delivers the final held mouse move once through the session event stream. This allows the menu and AppKit's detached window controls to stay visible if the pointer stops just before the timer expires. It checks the original position, foreground process, display, Space, tile and window before delivery. No movement is invented. The zero-delay setting passes the original event directly through.
+### Relative movement and the Zen title bar
+
+In 0.3.0 a test with absolute Quartz positions passed while the same gesture with relative input failed. Relative events kept arriving at y = 0, but a separate cursor query still returned y = 5, the last delivered position. The timer discarded a valid push. The recognizer now uses the final held event. Leaving the edge, dragging or cancelling the gesture discards that event.
+
+The cross-app filter withholds ordinary mouse moves at depths below 5 pt, including fractional positions in the menu agent's hover region. Only the outermost point participates in the push. Drag events pass through. On a successful delayed push the filter checks the saved position, pressed buttons, foreground process, display, Space, tile and window. It delivers the final held move once through the session event stream. The zero-delay setting passes the original event directly through.
+
+Withholding a relative move also held the visible cursor. In a one-event flick from y = 260 pt to the top, a capture including the cursor showed the arrow still at 260 pt. The filter now uses [CGWarpMouseCursorPosition](https://developer.apple.com/documentation/coregraphics/cgwarpmousecursorposition(_:)) only to display the actual withheld position without generating a hover. It skips identical positions. It sets the event source's suppression interval to zero for that update and restores it immediately. The same flick reached y = 0 with the menu hidden. Reversing by 1, 4, 5, 16, 77 or 260 pt put the cursor at the corresponding depth and cancelled the push.
+
+Zen can hide the native title bar by changing its opacity while retaining the last position. In 0.3.0 the hidden bar stayed at y = 33 pt, ready to appear by itself on a later approach. The old 220 ms menu override could also expire before macOS completed a reveal during a sideways slide. Tests with a separate Zen profile showed the menu at the top, controls at y = 33 pt and the document at y = 0. On dismissal the hidden controls returned to y = 0. After a long slide, placement checks resumed when the pointer settled and AppKit exposed the controls. The green button on a separate AppKit window accepted a click and exited fullscreen. Quitting during a pinned toolbar reveal restored the native layout. Switching Spaces cleared the display override.
+
+The green button was hit-tested at (62, 49) in both regular Zen and Little Zen. A mouse down and up there exited fullscreen and restored the original 1280 × 854 pt and 1200 × 800 pt windows respectively. Moving onto the buttons kept the menu visible. The stationary keyboard shortcut showed the menu while Zen kept its buttons transparent.
+
+The menu agent can read the current cursor position while handling an earlier move. This triggered five unwanted reveals in 18 rapid approaches. Waiting up to 16 ms in 0.3.1 passed 36 repeated attempts. Two later traces exposed a slower case. The last delivered move was at y = 5, but the menu agent read y = 3 in Zen and y = 2 in an ordinary AppKit window. In the latter case the input reached y = 2 about 29 ms after the delivered move. The regression test replays that sequence.
+
+In 0.3.2 the controller retains the latest position inside the top 5 pt until 40 ms have passed since the last delivered move. If the interval has already elapsed the cursor updates immediately. A move away cancels the pending position. The push timer still starts on the original edge contact. A short push and a parked pointer stayed hidden in the paired Dock check. A sustained push revealed the corresponding controls at each edge.
+
+Leaving the controls immediately rearms the detector. The same interval allows macOS to register the departure before a rapid return can reverse the hide animation. In Zen, 14 returns between 15 and 350 ms kept both bars hidden. The pushes before and after each return showed both bars without a change in document size.
+
+The following comparisons used generated motion on the built-in panel. Relative tests used IOHID deltas in a separate test process. The app itself never generates a push.
 
 | Motion | Observed result |
 | --- | --- |
@@ -98,7 +118,7 @@ The cross-app filter sees mouse movement only while a managed app is in front. I
 | Repeated lateral deltas with zero vertical delta after arrival | Revealed at both edges |
 | Custom 500 ms push | Still hidden at the 402 ms sample, revealing by the 654 ms sample |
 
-The Dock and top edge agreed on the paired motions. Screenshots showed the actual menu, title and traffic lights above Preview and the SwiftUI sidebar. The exact visible timing also depends on event coalescing and Apple's animation. These tests cannot establish identical timing for every mouse, trackpad, system build, drag or multi-monitor arrangement.
+The Dock and top edge agreed on the paired motions. Screenshots showed the actual menu and traffic lights in Zen, Preview and the SwiftUI sidebar. AppKit animates the title bar independently of the system menu. They can finish a frame apart. These tests use generated input and cannot establish identical timing for every physical mouse, trackpad, system build, drag or multi-monitor arrangement.
 
 ## Repeat the checks
 
@@ -108,4 +128,4 @@ Run `./Scripts/verify-system.sh --controls` for the stationary shortcut check. P
 
 Check the pointer after granting Accessibility to the installed controller. Open a normal document in TextEdit, enter fullscreen, park the cursor at the top, push farther, move away and repeat at the Dock. Check the real window controls with a short push that ends just before the timer. Try the delay slider, then restore Match Dock. In Applications select System fullscreen for TextEdit and repeat the test. The menu should resume its normal behavior. Return to Default and confirm the content reaches the top again.
 
-External display and Split View exclusions have automated geometry tests. Physical multi-display, live tiling, login after a real sign-in and other macOS builds remain unverified. The system login item was left off.
+External display and Split View exclusions have automated geometry tests. Physical multi-display, live tiling, login after a real sign-in and other macOS builds remain unverified. The tests preserved the existing login setting.

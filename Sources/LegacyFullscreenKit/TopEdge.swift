@@ -41,7 +41,7 @@ final class TopEdge {
         let titleHeight = controls?.parent == window ? controls?.frame.height ?? 0 : 0
         topDepth = max(menuHeight, cameraInset) + titleHeight
         push = PushRecognizer(delay: delay)
-        push.reveal = { [weak self] in self?.allow() }
+        push.reveal = { [weak self] in self?.allow($0) }
     }
 
     func matches(_ screen: NSScreen) -> Bool {
@@ -90,7 +90,7 @@ final class TopEdge {
         let location = cg.location
         evaluateZone(location)
         guard active, !permitted, originalOptions != nil else { return }
-        guard location.y - bounds.minY < 1, event.type == .mouseMoved else {
+        guard TopEdgeRegion(location, on: bounds) == .edge, event.type == .mouseMoved else {
             push.reset()
             return
         }
@@ -113,7 +113,10 @@ final class TopEdge {
             return
         }
         if permitted, !forcingReveal {
-            if menu.revealAmount(in: space) == 0 { finishRetraction() }
+            // A fresh contact needs a fresh push, even if AppKit is still
+            // animating the previous menu away.
+            let returning = settling != nil && TopEdgeRegion(point, on: bounds) != .outside
+            if returning || menu.revealAmount(in: space) == 0 { finishRetraction() }
         }
         if !permitted { holdMenu() }
     }
@@ -137,10 +140,9 @@ final class TopEdge {
         heldOptions = nil
     }
 
-    private func allow() {
+    private func allow(_ trigger: PushRecognizer.Trigger) {
         guard active, window?.isKeyWindow == true, NSApp.isActive,
-              let point = CGEvent(source: nil)?.location, bounds.contains(point),
-              point.y - bounds.minY < 1 else { return }
+              NSEvent.pressedMouseButtons == 0, TopEdgeRegion(trigger.location, on: bounds) == .edge else { return }
         reveal()
     }
 

@@ -94,8 +94,8 @@ struct SpaceLayoutTests {
     }
 
     @Test func positionsOnlyTheDetachedControlsRow() {
-        func destination(_ rect: CGRect) -> CGPoint? {
-            TrafficLights.destination(for: rect, on: panel, menuHeight: 33)
+        func destination(_ rect: CGRect, fromKeyboard: Bool = false) -> CGPoint? {
+            TrafficLights.Move(from: rect, on: panel, menuHeight: 33, fromKeyboard: fromKeyboard)?.shown.origin
         }
         for height in [32, 66, 88] {
             let bar = CGRect(origin: panel.origin, size: CGSize(width: panel.width, height: CGFloat(height)))
@@ -103,16 +103,29 @@ struct SpaceLayoutTests {
             #expect(destination(bar.offsetBy(dx: 0, dy: -1)) == nil)
             let parked = bar.offsetBy(dx: 0, dy: -bar.height)
             #expect(destination(parked) == nil)
-            #expect(TrafficLights.destination(for: parked, on: panel, menuHeight: 33,
-                                               fromKeyboard: true) == destination(bar))
-            #expect(TrafficLights.destination(for: parked.offsetBy(dx: 0, dy: 1), on: panel,
-                                               menuHeight: 33, fromKeyboard: true) == nil)
+            #expect(destination(parked, fromKeyboard: true) == destination(bar))
+            #expect(destination(parked.offsetBy(dx: 0, dy: 1), fromKeyboard: true) == nil)
             #expect(destination(bar.offsetBy(dx: 0, dy: 33)) == nil)
             #expect(destination(bar.offsetBy(dx: 1, dy: 0)) == nil)
             #expect(destination(bar.insetBy(dx: 20, dy: 0)) == nil)
         }
         #expect(destination(panel) == nil)
         #expect(destination(.zero) == nil)
+    }
+
+    @Test func restoresZenAndParkedToolbarsOnlyWhileStillAtOurDestination() throws {
+        let row = CGRect(origin: panel.origin, size: CGSize(width: panel.width, height: 68))
+        let shown = row.offsetBy(dx: 0, dy: 33)
+        for parked in [false, true] {
+            let original = parked ? row.offsetBy(dx: 0, dy: -row.height) : row
+            let move = try #require(TrafficLights.Move(from: original, on: panel,
+                                                       menuHeight: 33, fromKeyboard: parked))
+            #expect(move.shown == shown)
+            #expect(move.restorePoint(for: shown) == original.origin)
+            #expect(move.restorePoint(for: original) == nil)
+            #expect(move.restorePoint(for: shown.offsetBy(dx: 0, dy: 1)) == nil)
+            #expect(move.restorePoint(for: shown.insetBy(dx: 1, dy: 0)) == nil)
+        }
     }
 
     @Test func pendingMovesBelongToOneWindowInOneSpace() {

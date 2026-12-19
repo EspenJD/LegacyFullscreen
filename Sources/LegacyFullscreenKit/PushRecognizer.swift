@@ -4,10 +4,24 @@ import Foundation
 /// AppKit windows and external Spaces share the same Dock tuning and monotonic timer.
 @MainActor
 final class PushRecognizer {
+    /// An immediate push is still in the input callback. A timed push owns
+    /// the final movement that reached the edge, even if delivery was withheld.
+    enum Trigger {
+        case current(CGEvent)
+        case delayed(CGEvent)
+
+        var location: CGPoint {
+            switch self {
+            case .current(let event), .delayed(let event): event.location
+            }
+        }
+    }
+
     private var gesture: DockPush
     private var delay: Int?
     private var deadline: DispatchSourceTimer?
-    var reveal: (() -> Void)?
+    private var lastMove: CGEvent?
+    var reveal: ((Trigger) -> Void)?
 
     init(delay: Int?) {
         self.delay = delay
@@ -27,18 +41,28 @@ final class PushRecognizer {
         let action = gesture.move(at: Double(event.timestamp) / 1_000_000_000,
                                   dx: event.getIntegerValueField(.mouseEventDeltaX),
                                   dy: event.getIntegerValueField(.mouseEventDeltaY))
-        switch action {
-        case .reveal: reveal?()
-        case .hold: break
-        case let .arm(delay): arm(after: delay)
+        if action == .reveal {
+            reset()
+            reveal?(.current(event))
+            return
         }
+        lastMove = event.copy()
+        if case let .arm(delay) = action { arm(after: delay) }
     }
 
     func reset() {
         guard gesture.lastMovement != nil || deadline != nil else { return }
         deadline?.cancel()
         deadline = nil
+        lastMove = nil
         gesture.exit()
+    }
+
+    func deadlineReached(at now: TimeInterval) {
+        let action = gesture.timerFired(at: now)
+        let move = lastMove
+        reset()
+        if action == .reveal, let move { reveal?(.delayed(move)) }
     }
 
     private func arm(after seconds: Double) {
@@ -52,8 +76,7 @@ final class PushRecognizer {
         timer.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
                 let now = Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
-                guard let self, self.gesture.timerFired(at: now) == .reveal else { return }
-                self.reveal?()
+                self?.deadlineReached(at: now)
             }
         }
         timer.schedule(deadline: time, leeway: .nanoseconds(0))
