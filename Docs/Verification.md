@@ -8,6 +8,7 @@ Tests ran on 2026-12-18 and 2026-12-19 on macOS 27.3 (26C60), Apple silicon, one
 | --- | --- | --- | --- |
 | Stock NSWindow, controller off | 1512 × 949 pt | 33 pt | Content height 949 pt |
 | Stock NSWindow, controller on | 1512 × 982 pt | 0 pt | Content height 982 pt, top stripe visible |
+| Helium, isolated profile and local page | 1512 × 982 pt | 0 pt | Embedded buttons visible at y = 50 pt with the document temporarily at y = 33 pt |
 | Zen and Little Zen, isolated profile and local page | 1512 × 982 pt | 0 pt | Same document frame with the menu and 68 pt controls shown and hidden |
 | TextEdit | 1512 × 982 pt | 0 pt | Document visible beside the camera |
 | Preview | 1512 × 982 pt | 0 pt | First row of a panel-sized image visible |
@@ -15,7 +16,7 @@ Tests ran on 2026-12-18 and 2026-12-19 on macOS 27.3 (26C60), Apple silicon, one
 | Visual Studio Code | 1512 × 982 pt | 0 pt | Electron window frame in WindowServer |
 | Integrated Preview, Protect controls | 1512 × 982 pt | 0 pt | Content safe-area inset 32 pt |
 
-Each ordinary app entered its own native fullscreen Space with its green button and returned to the exact original window frame on exit. The separate executable in [Verification](../Verification/StockWindow.swift) uses an unmodified NSWindow, no kit and no integration key. It checks AppKit's fullscreen flag, window frame, content bounds, original display frame, scale, camera inset and restored frame. WindowServer checks on the separate application fixture also confirmed camera compatibility scaling was off.
+Each ordinary app entered its own native fullscreen Space. The Helium test with hidden controls used the fullscreen shortcut. The separate executable in [Verification](../Verification/StockWindow.swift) uses an unmodified NSWindow, no kit and no integration key. It checks AppKit's fullscreen flag, window frame, content bounds, original display frame, scale, camera inset and restored frame. WindowServer checks on the separate application fixture also confirmed camera compatibility scaling was off.
 
 ## Padding and menu reveal
 
@@ -45,8 +46,23 @@ The controller responds to [Space changes](https://developer.apple.com/documenta
 2. Find the native fullscreen parent Space (type 4), its single tile (type 5), owner process and matching window. Require an unmodified tile, no existing top reservation and a full-width window aligned to the bottom. If the gap is larger than the menu band, check for a visible full-width toolbar touching the top of the document. Require the toolbar to own the focused window's native controls. Measure the remaining gap against the menu and camera heights.
 3. Ask `SLSSpaceSetEdgeReservation` to adjust only the top edge of the parent by the negative measured gap. On this panel the resulting tile runs from y = −33 to y = 982. AppKit applies its usual 33 pt inset and draws the app's own window from y = 0 to y = 982.
 4. Clear the hidden menu backdrop for that Space using `SLSTransactionSetMenuBarSystemOverrideAlpha`. Confirm both the tile and the actual window cover the expected rectangles. If the app rejects the new geometry, restore the reservation and stop trying on that Space.
-5. Leave the reservation and document untouched for the entire reveal. For an accessible detached title bar, identify the real window buttons' parent group and confirm its window ID, owner and geometry. Position that group below the menu and check the final position. On retraction, restore a displaced toolbar only if the original document, child and placed frame still match. A push keeps the menu visible while the pointer is on the menu or controls. Leaving that area or deactivating the Space releases the override. The keyboard shortcut releases it on a second press or after four seconds.
-6. On disable, exclusion or quit, release the owned reservation and restore the backdrop. On restart, reconcile any outstanding records against current Space identifiers, UUIDs, tiles and windows. Discard records for vanished Spaces. A separate record tracks a menu reveal that could outlive the process.
+5. Keep the document stationary when the controls are in a separate title bar. Verify its parent group, window ID, owner and geometry. Position that group below the menu and hit-test the button. On retraction, restore a displaced toolbar only if the original document, child and placed frame still match. For embedded controls use the checks below.
+6. Keep a push visible while the pointer is on the menu or controls. Release the override on departure or deactivation. The keyboard shortcut releases it on a second press or after four seconds. Wait for the native menu to close, including after a dropdown or an Escape key dismissal.
+7. On disable, exclusion or quit, release the owned reservation and restore the backdrop. On restart, reconcile outstanding records against current Space identifiers, UUIDs, tiles and windows. Discard records for vanished Spaces. Separate records track the temporary slide and a menu reveal that could outlive the process.
+
+### Dynamic toolbars in 0.3.3
+
+The browser checks used Helium 0.23.4.1 and Zen 1.27b in separate profiles with a local test page. [Helium hides the standard fullscreen toolbar and disables mouse events on it](https://github.com/imputnet/helium/blob/main/patches/helium/macos/helium-immersive-fullscreen.patch). The detached toolbar in the test still reported full opacity and a successful move to y = 33 pt. Hit-testing there returned browser navigation. The usable controls belonged to the document.
+
+The controller checks for a complete native close, minimize and zoom or fullscreen row in the covered band. It follows at most four full-window groups and inspects at most twelve children per level. It checks the window number, parent, button roles, geometry and enabled zoom button. It does not search page content or match browser names.
+
+For a full-panel document with a free bottom edge, the controller changes the two native reservations in one call. On this panel, (top, bottom) goes from (−33, 0) to (0, −33) pt. The document moves to y = 33 pt at the same size. Both close and green must be reachable there. A failed check reverses the change. Dismissal restores both edges only when the Space, owner, window, single tile and both reservations still match.
+
+In an isolated test, the real green button at (63, 50) exited Helium fullscreen. In Zen the detached green button at (62, 49) exited fullscreen with a stationary document. Switching Spaces with the pointer at the top exercised a native reveal without a push. The controller tracks native menu progress during activation and edge input so a new menu gets its opaque backdrop. If a covered title bar hit the document and the pointer was already at the edge, delivering that position once to the foreground window let Helium reveal its own toolbar.
+
+Leaving File open for more than a second and pressing Escape with the pointer in the page returned the document to y = 0. Ending a test controller while the window was down left a live (0, −33) pt reservation. Restarting the same test controller restored (−33, 0) pt, cleared its display override and exposed the green button on the next push. A stationary shortcut in Helium's auto-hide layout showed just the menu. All 570 pointer samples stayed fixed.
+
+The release test host recorded 1,492 Helium frame samples across a held push and a rapid return sequence. All were 982 pt high, at either y = 0 or y = 33 pt. The sequence used return intervals of 35, 60, 90, 140, 225 and 380 ms. All twelve pushes exposed the controls, and all twelve returns or departures restored the original position.
 
 An Accessibility resize alone reported success and left the 33 pt gap intact, including in a run with 64 requests during entry. Changing the proposed content size, forcing a late frame change or removing only the black backdrop also failed to extend a stock window. Display compatibility mode changed the usable panel. None of those techniques is used for sizing.
 
@@ -127,5 +143,7 @@ Build and run the commands in the [README](../README.md). The system script runs
 Run `./Scripts/verify-system.sh --controls` for the stationary shortcut check. Press the configured menu shortcut when prompted in the test window. The test reads the Space's actual menu progress because `NSMenu.menuBarVisible()` stayed false throughout a measured fullscreen reveal. It checks resize and move callbacks plus 20 ms samples of frame, content bounds, layout and pointer through retraction.
 
 Check the pointer after granting Accessibility to the installed controller. Open a normal document in TextEdit, enter fullscreen, park the cursor at the top, push farther, move away and repeat at the Dock. Check the real window controls with a short push that ends just before the timer. Try the delay slider, then restore Match Dock. In Applications select System fullscreen for TextEdit and repeat the test. The menu should resume its normal behavior. Return to Default and confirm the content reaches the top again.
+
+For dynamic toolbars, use a local page in separate Helium and Zen profiles. With auto-hide on, leave the pointer parked on the top edge. Push upward, then move onto the green button. Confirm the menu has a solid background, the row stays reachable and the page keeps its size. Repeat with the pointer at the top while switching between the two fullscreen Spaces. Open File, move the pointer back into the page, wait at least a second and press Escape. Confirm the lower edge returns without more pointer input. Finally click green and check the original window frame.
 
 External display and Split View exclusions have automated geometry tests. Physical multi-display, live tiling, login after a real sign-in and other macOS builds remain unverified. The tests preserved the existing login setting.

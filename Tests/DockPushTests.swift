@@ -4,6 +4,20 @@ import Testing
 @testable import LegacyFullscreenKit
 
 struct DockPushTests {
+    @Test func adoptsNativeDwellWithoutMistakingAnOldHideForAnOpening() {
+        // Two successive physical reveals in the same fullscreen browser.
+        // The second completed without ever setting the display override.
+        #expect(TopEdgeReveal.hidden.openedNatively(previous: 0, current: 0.075))
+        #expect(TopEdgeReveal.hidden.openedNatively(previous: 1, current: 1))
+        #expect(!TopEdgeReveal.hidden.openedNatively(previous: 0, current: 0))
+        for phase in [TopEdgeReveal.pointer, .keyboard, .native] {
+            #expect(!phase.openedNatively(previous: 0, current: 0.5))
+        }
+        #expect(!TopEdgeReveal.retracting.openedNatively(previous: 1, current: 1))
+        #expect(!TopEdgeReveal.retracting.openedNatively(previous: 0.624, current: 0.436))
+        #expect(TopEdgeReveal.retracting.openedNatively(previous: 0.436, current: 0.62))
+    }
+
     @Test func returningDuringRetractionRequiresAnotherPush() {
         for phase in [TopEdgeReveal.hidden, .retracting] {
             #expect(phase.acceptsPush)

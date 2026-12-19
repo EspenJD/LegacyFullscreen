@@ -129,6 +129,10 @@ final class SpaceMenu {
 
     func revealAmount(in space: UInt64) -> Double { reveal(space) }
 
+    func syncBackdrop(in space: UInt64) -> Bool {
+        setBackdrop(in: space, opaque: revealAmount(in: space) > 0)
+    }
+
     func setBackdrop(in space: UInt64, opaque: Bool) -> Bool {
         guard let transaction = create(connection())?.takeRetainedValue() else { return false }
         alpha(transaction, space, opaque ? 1 : 0)

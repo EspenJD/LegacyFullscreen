@@ -22,6 +22,7 @@ struct DiagnosticsView: View {
                 LabeledContent("Fullscreen coverage", value: controller.integrationStatus)
                 LabeledContent("Extended Spaces", value: String(controller.managedCount))
                 LabeledContent("Last fullscreen check", value: controller.lastResult)
+                LabeledContent("Last controls check", value: controller.lastControls)
                 LabeledContent(WindowControl.permissionName, value: controller.accessibilityGranted ? "Allowed" : "Not granted")
                 LabeledContent("Reveal in other apps", value: controller.revealStatus)
                 LabeledContent("Dock push duration", value: "\(controller.dockDelay) ms")

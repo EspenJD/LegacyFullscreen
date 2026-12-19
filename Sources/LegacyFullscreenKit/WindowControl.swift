@@ -33,12 +33,13 @@ public enum WindowControl {
     }
 
     enum Failure: LocalizedError {
-        case permission, noWindow, unsupported, wrongDisplay, changed
+        case permission, accessDenied, noWindow, unsupported, wrongDisplay, changed
         case declined(AXError)
 
         var errorDescription: String? {
             switch self {
             case .permission: "Check LegacyFullscreen in System Settings → Privacy & Security → \(WindowControl.permissionName)."
+            case .accessDenied: "macOS denied access to this app. Try reopening the affected app."
             case .noWindow: "No focused window is available."
             case .unsupported: "This window does not offer native fullscreen."
             case .wrongDisplay: "The focused window is outside the built-in notched display."
@@ -46,6 +47,16 @@ public enum WindowControl {
             case .declined(let error): "The app declined the fullscreen request (\(error.rawValue))."
             }
         }
+    }
+
+    nonisolated static func focusedWindow(in client: AXUIElement) throws -> AXUIElement {
+        var object: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(client, kAXFocusedWindowAttribute as CFString, &object)
+        if status == .apiDisabled { throw Failure.accessDenied }
+        guard status == .success, let object, CFGetTypeID(object) == AXUIElementGetTypeID() else {
+            throw Failure.noWindow
+        }
+        return object as! AXUIElement
     }
 
     private typealias WindowNumber = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
@@ -80,10 +91,7 @@ public enum WindowControl {
               app.isActive, !app.isTerminated else { throw Failure.changed }
         let client = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(client, 0.25)
-        var object: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(client, kAXFocusedWindowAttribute as CFString, &object) == .success,
-              let object, CFGetTypeID(object) == AXUIElementGetTypeID() else { throw Failure.noWindow }
-        let window = object as! AXUIElement
+        let window = try focusedWindow(in: client)
         AXUIElementSetMessagingTimeout(window, 0.25)
         let key = "AXFullScreen" as CFString
         let attributes = [key, kAXPositionAttribute as CFString, kAXSizeAttribute as CFString,

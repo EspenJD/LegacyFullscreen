@@ -2,7 +2,7 @@
 
 LegacyFullscreen extends native macOS fullscreen windows to the top of a notched MacBook display. The window fills both sides of the camera. The real menu bar appears over the content without changing the window size. Mission Control, Space switching and the Dock stay under macOS control.
 
-**All apps are enabled by default.** The controller adjusts the native fullscreen Space. Ordinary apps require no change or plug-in. Tests on macOS 27.3 covered Zen, TextEdit, Preview, QuickTime Player, Visual Studio Code and a standalone AppKit executable. See [hardware results and limits](Docs/Verification.md).
+**All apps are enabled by default.** The controller adjusts the native fullscreen Space. Ordinary apps require no change or plug-in. Tests on macOS 27.3 covered Helium, Zen, TextEdit, Preview, QuickTime Player, Visual Studio Code and a standalone AppKit executable. See [hardware results and limits](Docs/Verification.md).
 
 The deployment target is macOS 26 or newer. This personal build uses private SkyLight and AppKit interfaces. A macOS update can change them. Repeat the display check after updating.
 
@@ -15,6 +15,12 @@ The deployment target is macOS 26 or newer. This personal build uses private Sky
 5. Use **Disable LegacyFullscreen** or quit to restore the normal layout. The current fullscreen Space stays open.
 
 The controller requires a single native fullscreen tile with a measurable camera-band gap. It leaves external displays, mirroring, Split View, [camera compatibility scaling](https://support.apple.com/en-us/102125) and custom borderless windows alone. The camera itself still covers the center of the top band. An app can also choose to keep its own controls or media inset.
+
+### Where the traffic lights go
+
+In Zen and standard AppKit windows, the title bar moves below the menu and the page stays still. Some apps, including Helium, draw the buttons inside the document. When LegacyFullscreen finds those buttons behind the menu, it slides the window down by one menu height without resizing it. On the test display the bottom 33 pt are out of view until the menu closes. There is no permanent top padding.
+
+**Diagnostics → Last controls check** shows the last app and result. **Menu only** can be normal with the keyboard shortcut. If **Access denied** appears for just one app while the controller has permission, save your work and try reopening that app.
 
 ## Keyboard and green button
 
@@ -82,7 +88,7 @@ To check a complete menu reveal, run `./Scripts/verify-system.sh --controls`. Le
 
 Layout uses Space and window geometry. The controller reads app metadata and Dock timing preferences locally. While an extended window is in front, the push filter withholds ordinary pointer moves in the top five points. Only the outermost point starts a push. The cursor follows the coordinates of the withheld moves. A successful push releases the final move at its original position after verifying the active app, window and Space. Drag events can cancel a push or dismiss the menu and always pass through. The filter never records keys or intercepts clicks. The menu shortcut does not move the cursor.
 
-Cross-app shortcuts use registered hotkeys. The controls shortcut is active only for the foreground extended Space. Accessibility lets the controller position the app’s existing detached title bar below the menu and restore its position on dismissal.
+Cross-app shortcuts use registered hotkeys. The controls shortcut is active only for the foreground extended Space. Accessibility lets the controller identify the native buttons, move a detached title bar and check which controls receive clicks. If a Space switch leaves the menu covering the app's hover area, the controller can send the existing pointer position once to that fullscreen window. It does this only at the physical top edge with no mouse button pressed. The keyboard shortcut sends no pointer event.
 
 The controller saves active reservation identifiers for recovery. Relaunch memory stores app identifiers only. It never opens a document or launches a remembered app. There is no screen capture, mirroring, scaling, injection, modification of installed apps or change to Dock preferences. This local ad hoc build has no Developer ID signature or notarization.
 

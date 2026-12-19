@@ -21,6 +21,16 @@ enum TopEdgeReveal {
 
     var acceptsPush: Bool { self == .hidden || self == .retracting }
     var ownsOverride: Bool { self == .pointer || self == .keyboard }
+
+    /// A positive sample can be the tail of the *last* reveal. On re-entry
+    /// require an actual reversal before adopting a native opening.
+    func openedNatively(previous: Double, current: Double) -> Bool {
+        switch self {
+        case .hidden: current > 0
+        case .retracting: current > previous
+        case .native, .pointer, .keyboard: false
+        }
+    }
 }
 
 /// MenuBarAgent can process a delivered move several frames later and read
@@ -64,9 +74,12 @@ final class SystemTopEdge {
     private var monitor: Any?
     private var retracting: Task<Void, Never>?
     private var waitingForMenu: Task<Void, Never>?
+    private var observeUntil = ContinuousClock.now
     private var placement: Task<Void, Never>?
     private var movingAlongEdge = false
     private let lights = TrafficLights()
+    var controlsResult: ((String) -> Void)?
+    var needsRecovery: (() -> Void)?
     private var reveal = TopEdgeReveal.hidden
     private var reachedControls = false
     private var controlsHeight: CGFloat = 0
@@ -102,9 +115,14 @@ final class SystemTopEdge {
             running = false
             return false
         }
+        cursor.passed(at: .now())
         if menu.revealAmount(in: space) > 0 {
             allow(force: false)
             observeRetraction()
+        } else {
+            _ = menu.setBackdrop(in: space, opaque: false)
+            // A Space switch can move a stationary pointer into the hot region.
+            observeNativeReveal()
         }
         return true
     }
@@ -143,6 +161,7 @@ final class SystemTopEdge {
                         owner.releaseOverride()
                         owner.observeRetraction()
                     }
+                    owner.observeNativeReveal()
                     if owner.running, let tap = owner.tap { CGEvent.tapEnable(tap: tap, enable: true) }
                     return false
                 }
@@ -223,16 +242,20 @@ final class SystemTopEdge {
         if reveal == .native, trigger, !inTrigger, menu.revealAmount(in: space) == 0 {
             finishRetraction()
         }
-        if reveal == .retracting, retracting == nil {
-            // A menu may have been held open beyond the observation period.
-            observeRetraction()
-        }
+        // The system can reveal during a Space transition or a native gesture
+        // even with a working tap. Track that animation independently of the
+        // push. A drag still passes through without starting a push.
+        if trigger && reveal.acceptsPush { observeNativeReveal() }
         if !reveal.acceptsPush {
             let inControls = inside && depth <= panel.menuHeight + max(controlsHeight, panel.menuHeight)
             if trigger, placement != nil, event.getIntegerValueField(.mouseEventDeltaX) != 0 {
                 movingAlongEdge = true
             }
             defer { inTrigger = trigger }
+            if reveal == .native && filtersMotion {
+                if region == .edge && event.type == .mouseMoved { push.move(event) }
+                else { push.reset() }
+            }
             if reveal == .keyboard {
                 if trigger && !inTrigger {
                     // The app may now animate a previously transparent toolbar.
@@ -255,10 +278,7 @@ final class SystemTopEdge {
             return false
         }
         inTrigger = true
-        guard filtersMotion else {
-            observeNativeReveal()
-            return false
-        }
+        guard filtersMotion else { return false }
         if region == .edge { push.move(event) } else { push.reset() }
         return reveal.acceptsPush
     }
@@ -266,7 +286,7 @@ final class SystemTopEdge {
     private var isCurrent: Bool {
         running && NSWorkspace.shared.frontmostApplication?.processIdentifier == lease.pid &&
             native.homes()?.contains(where: { $0.current && $0.matches(lease) && panel.contains($0) }) == true &&
-            menu.tileIDs(in: space) == [lease.tile] && native.reservedTop(in: space) == lease.top
+            menu.tileIDs(in: space) == [lease.tile] && native.isExtended(lease)
     }
 
     func revealFromKeyboard() {
@@ -283,39 +303,50 @@ final class SystemTopEdge {
         // Relative movement arrives at y = 0 while a separate cursor query
         // can still report the last delivered position, several points away.
         // Any motion off the edge cancels the recognizer before expiry.
-        guard inTrigger, reveal.acceptsPush, TopEdgeRegion(trigger.location, on: panel.bounds) == .edge,
+        let alreadyVisible = reveal == .native
+        guard inTrigger, reveal.acceptsPush || alreadyVisible, TopEdgeRegion(trigger.location, on: panel.bounds) == .edge,
               NSEvent.pressedMouseButtons == 0, isCurrent else { return }
         allow(force: true)
         // A zero-delay push passes through the current callback. For a timed
         // push AppKit needs just the final real move, unmodified, once.
-        if case .delayed(let last) = trigger, !reveal.acceptsPush {
+        if case .delayed(let last) = trigger, !alreadyVisible, !reveal.acceptsPush {
             last.post(tap: .cgSessionEventTap)
         }
     }
 
     private func observeNativeReveal() {
+        guard running, reveal.acceptsPush else { return }
+        observeUntil = .now + .milliseconds(500)
         guard waitingForMenu == nil else { return }
         waitingForMenu = Task { [weak self] in
-            for _ in 0..<24 {
-                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-                guard let self, self.running else { return }
-                if self.menu.revealAmount(in: self.space) > 0 {
+            defer { if !Task.isCancelled { self?.waitingForMenu = nil } }
+            var previous = 1.0
+            while let self, self.running, self.reveal.acceptsPush, !Task.isCancelled {
+                let amount = self.menu.revealAmount(in: self.space)
+                if self.reveal.openedNatively(previous: previous, current: amount), self.isCurrent {
                     self.allow(force: false)
                     self.observeRetraction()
-                    break
+                    return
                 }
+                previous = amount
+                if .now >= self.observeUntil { return }
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
             }
-            self?.waitingForMenu = nil
         }
     }
 
     private func allow(force: Bool, fromKeyboard: Bool = false) {
-        guard reveal.acceptsPush, menu.setBackdrop(in: space, opaque: true) else { return }
+        guard reveal.acceptsPush || (force && reveal == .native),
+              menu.setBackdrop(in: space, opaque: true) else { return }
         // A custom short delay can win the race with the preceding hide.
+        waitingForMenu?.cancel()
+        waitingForMenu = nil
         retracting?.cancel()
         retracting = nil
-        push.reset()
-        inTrigger = false
+        if force {
+            push.reset()
+            inTrigger = false
+        }
         cancelCursor()
         reveal = .native
         reachedControls = false
@@ -333,7 +364,7 @@ final class SystemTopEdge {
     }
 
     private func placeControls(fromKeyboard: Bool) {
-        guard WindowControl.granted else { return }
+        guard WindowControl.granted, native.slide?.lease != lease else { return }
         placement?.cancel()
         movingAlongEdge = false
         placement = Task { [weak self] in
@@ -341,6 +372,8 @@ final class SystemTopEdge {
             // Wait until AppKit is done positioning the child. A keyboard
             // reveal may start the toolbar a little later than the menu.
             var moves = 0
+            var misses = 0
+            var sentLocation = false
             for attempt in 0..<22 {
                 do {
                     // AppKit can defer its toolbar until lateral movement stops.
@@ -360,18 +393,103 @@ final class SystemTopEdge {
                 guard !Task.isCancelled, self.running, !self.reveal.acceptsPush else { return }
                 if self.trace { print("CONTROLS \(self.space) \(result)") }
                 switch result {
-                case .placed(let height): self.controlsHeight = height; return
+                case .placed(let height):
+                    self.controlsHeight = height
+                    self.controlsResult?("Title bar")
+                    return
+                case .embedded(let buttons, let height):
+                    self.controlsHeight = height
+                    await self.placeEmbedded(buttons)
+                    return
+                case .covered(let height):
+                    self.controlsHeight = height
+                    if !fromKeyboard, !sentLocation, self.deliverEdgeLocation() {
+                        sentLocation = true
+                        // Let the app animate its toolbar into its AX hierarchy.
+                        do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                        continue
+                    }
+                    misses += 1
+                    if misses < 3 { continue }
+                    self.controlsResult?("Menu only")
+                    return
                 case .moved:
                     moves += 1
-                    if moves == 3 { return }
+                    if moves == 3 {
+                        self.controlsResult?("Controls did not settle")
+                        return
+                    }
                 case .animating: continue
-                case .unavailable: return
+                case .accessDenied:
+                    self.controlsResult?("Access denied")
+                    return
+                case .unavailable:
+                    // During a transition AX can briefly have no focused
+                    // window or no native toolbar. Never spin on a denial.
+                    misses += 1
+                    if misses < 3 { continue }
+                    self.controlsResult?(fromKeyboard ? "Menu only" : "Controls unavailable")
+                    return
                 }
             }
+            self?.controlsResult?("Controls did not settle")
         }
     }
 
+    /// A Space switch can put the menu in front of the new window before
+    /// the app receives a single move. An unqualified global move just goes
+    /// to the menu again. Deliver the actual edge position once to the same
+    /// window that answered the hit test. Never move the pointer or click.
+    private func deliverEdgeLocation() -> Bool {
+        guard !Task.isCancelled, isCurrent, !reveal.acceptsPush, native.slide == nil,
+              lease.pinnedToolbar == nil, NSEvent.pressedMouseButtons == 0,
+              menu.revealAmount(in: space) >= 0.999,
+              let point = CGEvent(source: nil)?.location,
+              TopEdgeRegion(point, on: panel.bounds) == .edge,
+              WindowControl.geometry(of: lease.window, owner: lease.pid)?.frame == panel.bounds else { return false }
+        let local = CGPoint(x: point.x - panel.bounds.minX, y: panel.bounds.maxY - point.y)
+        guard let move = NSEvent.mouseEvent(with: .mouseMoved, location: local, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: Int(lease.window),
+                    context: nil, eventNumber: 0, clickCount: 0, pressure: 0)?.cgEvent,
+              CGEvent(source: nil)?.location == point, NSEvent.pressedMouseButtons == 0 else { return false }
+        move.location = point
+        move.postToPid(lease.pid)
+        return true
+    }
+
+    private func placeEmbedded(_ buttons: EmbeddedControls) async {
+        guard isCurrent, menu.revealAmount(in: space) >= 0.999,
+              native.beginSlide(lease, on: panel) else {
+            controlsResult?("Window position unchanged")
+            return
+        }
+        // Confirm both the document size and the actual event targets.
+        // WindowServer can finish its move before the app lays out its buttons.
+        for _ in 0..<5 {
+            do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
+            guard !Task.isCancelled, isCurrent, !reveal.acceptsPush else { return }
+            guard let frame = WindowControl.geometry(of: lease.window, owner: lease.pid)?.frame,
+                  frame.size == panel.bounds.size else { break }
+            if frame == panel.bounds.offsetBy(dx: 0, dy: panel.menuHeight),
+               await lights.canHit(buttons, in: lease, offset: panel.menuHeight) {
+                guard !Task.isCancelled else { return }
+                controlsResult?("Embedded buttons")
+                return
+            }
+        }
+        guard !Task.isCancelled else { return }
+        endSlide()
+        controlsResult?("Embedded buttons unavailable")
+    }
+
+    private func endSlide() {
+        guard native.slide?.lease == lease else { return }
+        native.endSlide(for: lease)
+        if native.pendingSlide != nil { needsRecovery?() }
+    }
+
     private func releaseOverride() {
+        push.reset()
         if reveal.ownsOverride { menu.endReveal(on: panel.id) }
         reveal = .retracting
         placement?.cancel()
@@ -383,28 +501,35 @@ final class SystemTopEdge {
         retracting = nil
         placement?.cancel()
         placement = nil
+        endSlide()
         if running { Task { [lights] in await lights.restore() } }
         if reveal.ownsOverride { menu.endReveal(on: panel.id) }
         // Preserve an edge contact that arrived during the hide animation.
         if !reveal.acceptsPush { inTrigger = false }
         reveal = .hidden
-        if !restoringLayout { _ = menu.setBackdrop(in: space, opaque: false) }
+        if !restoringLayout {
+            // Preserve the backdrop of a visible menu across a focus handoff.
+            _ = menu.setBackdrop(in: space, opaque: !running && menu.revealAmount(in: space) > 0)
+        }
         if trace { print("HIDE \(space)") }
     }
 
     private func observeRetraction() {
         guard retracting == nil else { return }
         retracting = Task { [weak self] in
-            for _ in 0..<24 {
-                do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+            // A dropdown can hold the native menu open after the pointer
+            // leaves. Dismissing it with Escape sends no further mouse event.
+            var fastChecks = 24
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(fastChecks > 0 ? 40 : 160)) } catch { return }
                 guard let self, self.running else { return }
                 if self.menu.revealAmount(in: self.space) <= 0 {
                     self.retracting = nil
                     self.finishRetraction()
                     return
                 }
+                if fastChecks > 0 { fastChecks -= 1 }
             }
-            self?.retracting = nil
         }
     }
 }

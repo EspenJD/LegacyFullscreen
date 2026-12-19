@@ -35,6 +35,7 @@ final class Controller {
     private(set) var dockDelay = FullscreenPolicy.dockDelayMilliseconds
     private(set) var managedCount = 0
     private(set) var lastResult = "Waiting for fullscreen"
+    private(set) var lastControls = "Not checked"
     private(set) var accessibilityGranted = WindowControl.granted
     private(set) var motionFilterFailed = false
     @ObservationIgnored private let manager = FullscreenManager()
@@ -87,6 +88,7 @@ final class Controller {
             guard let self else { return }
             self.managedCount = self.manager.managedCount
             self.lastResult = self.manager.lastResult
+            self.lastControls = self.manager.lastControls
             self.motionFilterFailed = self.manager.motionFilterFailed
             self.syncWindowShortcuts()
         }

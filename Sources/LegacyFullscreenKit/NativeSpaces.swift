@@ -3,7 +3,7 @@ import AppKit
 /// The menu backdrop and the reservation belong to the fullscreen Space.
 /// All operations go through our own WindowServer connection.
 @MainActor
-struct NativeSpaces {
+final class NativeSpaces {
     struct Home: Equatable, Sendable {
         let id: UInt64
         let uuid: String
@@ -40,6 +40,9 @@ struct NativeSpaces {
 
     static let shared = NativeSpaces()
     let menu: SpaceMenu
+    private let slideKey = "LegacyFullscreen.interruptedMenuSlide.v1"
+    private(set) var slide: MenuSlide?
+    private(set) var pendingSlide: MenuSlide?
     private let copyDisplays: Displays
     private let copyValues: Values
     private let spaceRect: Rect
@@ -109,11 +112,15 @@ struct NativeSpaces {
     }
 
     func reservedTop(in space: UInt64) -> CGFloat? {
+        reservation(in: space)?.top
+    }
+
+    func reservation(in space: UInt64) -> VerticalReservation? {
         guard let values = copyValues(menu.connectionID, space)?.takeRetainedValue() as? [String: Any],
               let manager = values["TileLayoutManager"] as? [String: Any],
               let area = manager["ReservedArea"] as? [String: Any],
-              let top = area["Top"] as? NSNumber else { return nil }
-        return CGFloat(top.doubleValue)
+              let top = area["Top"] as? NSNumber, let bottom = area["Bottom"] as? NSNumber else { return nil }
+        return VerticalReservation(top: CGFloat(top.doubleValue), bottom: CGFloat(bottom.doubleValue))
     }
 
     func layout(_ home: Home, on panel: Panel, tile: UInt64, top: CGFloat) -> SpaceLayout? {
@@ -126,7 +133,69 @@ struct NativeSpaces {
     }
 
     func setTop(_ value: CGFloat, in space: UInt64) {
-        // SkyLight's mask is left 1, top 2, right 4, bottom 8. Never write the other edges.
+        // Ordinary extensions own just the top edge.
         setReservation(menu.connectionID, space, 2, 0, 0, Double(value), 0)
+    }
+
+    private func setVertical(_ edges: VerticalReservation, in space: UInt64) {
+        // Top (2) and bottom (8) change together. Two writes would resize the
+        // document twice and reflow the page even if both landed in one frame.
+        setReservation(menu.connectionID, space, 2 | 8, 0, 0, Double(edges.top), Double(edges.bottom))
+    }
+
+    func beginSlide(_ lease: SpaceLease, on panel: Panel) -> Bool {
+        guard slide == nil, pendingSlide == nil, let edges = reservation(in: lease.space),
+              let document = WindowControl.geometry(of: lease.window, owner: lease.pid)?.frame,
+              let move = MenuSlide(lease: lease, distance: panel.menuHeight, panel: panel.bounds,
+                                   document: document, edges: edges),
+              let data = try? PropertyListEncoder().encode(move) else { return false }
+        // The native reservation can survive a forced quit. Record exactly
+        // what we are about to change before touching the WindowServer.
+        UserDefaults.standard.set(data, forKey: slideKey)
+        slide = move
+        setVertical(move.shown, in: lease.space)
+        return true
+    }
+
+    func isExtended(_ lease: SpaceLease) -> Bool {
+        guard let edges = reservation(in: lease.space) else { return false }
+        if let slide, slide.lease == lease { return edges == slide.shown }
+        return edges.top == lease.top
+    }
+
+    func endSlide(for lease: SpaceLease) {
+        guard let move = slide, move.lease == lease else { return }
+        slide = nil
+        pendingSlide = move
+        if let homes = homes() { recoverSlide(in: homes) }
+    }
+
+    func loadInterruptedSlide(leases: [UInt64: SpaceLease]) {
+        guard slide == nil, let data = UserDefaults.standard.data(forKey: slideKey) else { return }
+        guard let move = try? PropertyListDecoder().decode(MenuSlide.self, from: data),
+              move.distance.isFinite, move.distance > 0, move.lease.top < 0,
+              move.lease.pinnedToolbar == nil,
+              leases[move.lease.space] == move.lease else {
+            UserDefaults.standard.removeObject(forKey: slideKey)
+            return
+        }
+        pendingSlide = move
+    }
+
+    func recoverSlide(in homes: [Home]) {
+        guard let move = pendingSlide else { return }
+        let space = move.lease.space
+        let home = homes.first { $0.id == space }
+        let matches = home?.matches(move.lease) == true
+        switch move.recovery(home: home, tiles: matches ? menu.tileIDs(in: space) : nil,
+                             edges: matches ? reservation(in: space) : nil) {
+        case .retry: return
+        case .restore:
+            setVertical(move.hidden, in: space)
+            guard reservation(in: space) == move.hidden else { return }
+        case .discard: break
+        }
+        pendingSlide = nil
+        UserDefaults.standard.removeObject(forKey: slideKey)
     }
 }

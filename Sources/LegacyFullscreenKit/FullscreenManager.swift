@@ -9,6 +9,7 @@ public final class FullscreenManager: NSObject {
     public static var available: Bool { NativeSpaces.shared != nil }
     public private(set) var managedCount = 0
     public private(set) var lastResult = "Waiting for fullscreen"
+    public private(set) var lastControls = "Not checked"
     public var didChange: (() -> Void)?
 
     private static let leaseKey = "activeSpaceReservations.v1"
@@ -53,11 +54,14 @@ public final class FullscreenManager: NSObject {
                 result("Could not recover previous reservations")
             }
         }
+        native?.loadInterruptedSlide(leases: leases)
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
                      NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             center.addObserver(self, selector: #selector(changed), name: name, object: nil)
         }
+        center.addObserver(self, selector: #selector(terminated(_:)),
+                           name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(changed),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         changed()
@@ -137,6 +141,12 @@ public final class FullscreenManager: NSObject {
         changed()
     }
 
+    @objc private func terminated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              leases.values.contains(where: { $0.pid == app.processIdentifier }) else { return }
+        changed()
+    }
+
     @objc private func changed() {
         guard running else { return }
         resetToolbarLookup()
@@ -193,6 +203,7 @@ public final class FullscreenManager: NSObject {
             return false
         }
         let before = leases
+        native.recoverSlide(in: homes)
         let panel = policy.enabled && !homes.isEmpty ? native.panel() : nil
         var active: UInt64?
         var settled = true
@@ -214,6 +225,11 @@ public final class FullscreenManager: NSObject {
         for home in homes {
             var lease = leases[home.id]
             guard home.current || lease != nil else { continue }
+            if native.pendingSlide?.lease.space == home.id {
+                if final { result("Waiting to restore window position") }
+                settled = false
+                continue
+            }
             guard let panel, panel.contains(home), !declined.contains(home.uuid),
                   home.pid > 0, home.window != 0,
                   let app = NSRunningApplication(processIdentifier: home.pid),
@@ -255,6 +271,14 @@ public final class FullscreenManager: NSObject {
                 if home.current { result("System fullscreen · green button") }
                 continue
             }
+            // A menu over embedded buttons temporarily moves both vertical
+            // reservations. A policy or focus notification during that move
+            // must not interpret top == 0 as the app leaving fullscreen.
+            if let lease, let slide = native.slide, slide.lease == lease,
+               slide.owns(home: home, tiles: tiles, edges: native.reservation(in: home.id)) {
+                if home.current { active = home.id }
+                continue
+            }
             // Re-measure a released reservation, including older journals
             // that gave the menu its own row during a reveal.
             let reconnecting = recovered.remove(home.id) != nil
@@ -290,7 +314,7 @@ public final class FullscreenManager: NSObject {
                     continue
                 }
                 if !connected.contains(home.id) || (home.current && activeSpace != home.id) {
-                    guard native.menu.setBackdrop(in: home.id, opaque: false) else {
+                    guard native.menu.syncBackdrop(in: home.id) else {
                         restore(lease, native: native)
                         result("Could not clear the menu backdrop")
                         continue
@@ -300,6 +324,9 @@ public final class FullscreenManager: NSObject {
                 restoration.entered(app)
                 if home.current {
                     active = home.id
+                    // The active Space can change before the app is frontmost.
+                    // Leave the bounded settling pass running until a tap can attach.
+                    if NSWorkspace.shared.frontmostApplication?.processIdentifier != home.pid { settled = false }
                     result("Full height · \(Int(panel.bounds.height)) pt")
                 }
                 continue
@@ -325,7 +352,7 @@ public final class FullscreenManager: NSObject {
             if pending?.matches(home, now: now) == true { pending = nil }
             leases[home.id] = claim
             native.setTop(offset, in: home.id)
-            guard native.menu.setBackdrop(in: home.id, opaque: false) else {
+            guard native.menu.syncBackdrop(in: home.id) else {
                 restore(claim, native: native)
                 result("Could not clear the menu backdrop")
                 continue
@@ -353,13 +380,25 @@ public final class FullscreenManager: NSObject {
             edge = nil
             return
         }
-        if let edge, edge.space == space, edge.panel.bounds == panel.bounds,
-           edge.panel.id == panel.id {
+        if let edge, edge.lease == lease, edge.panel.bounds == panel.bounds,
+           edge.panel.id == panel.id, edge.panel.menuHeight == panel.menuHeight {
             edge.updateDelay(policy.delayMilliseconds)
             return
         }
         edge?.stop()
         let new = SystemTopEdge(lease: lease, panel: panel, native: native, delay: policy.delayMilliseconds)
+        new.needsRecovery = { [weak self] in
+            // A stop can run inside reconcile. Retry on the next turn.
+            Task { [weak self] in self?.changed() }
+        }
+        new.controlsResult = { [weak self] status in
+            guard let self, self.edge?.lease == lease else { return }
+            let app = NSRunningApplication(processIdentifier: lease.pid)?.localizedName ?? "App"
+            let message = "\(app) · \(status)"
+            guard self.lastControls != message else { return }
+            self.lastControls = message
+            self.didChange?()
+        }
         guard new.start() else {
             restore(lease, native: native)
             declined.insert(lease.uuid)
@@ -379,6 +418,7 @@ public final class FullscreenManager: NSObject {
             edge?.stop(restoringLayout: true)
             edge = nil
         }
+        guard native.pendingSlide?.lease != lease else { return }
         if let top = native.reservedTop(in: lease.space), top == lease.top {
             native.setTop(0, in: lease.space)
         }

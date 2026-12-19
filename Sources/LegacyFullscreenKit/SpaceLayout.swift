@@ -76,6 +76,45 @@ struct SpaceLease: Codable, Equatable {
     }
 }
 
+struct VerticalReservation: Equatable {
+    let top: CGFloat
+    let bottom: CGFloat
+}
+
+/// Move a single fullscreen tile without changing its height. Only a window
+/// with verified controls inside its document needs this during a reveal.
+struct MenuSlide: Codable, Equatable {
+    let lease: SpaceLease
+    let distance: CGFloat
+
+    var hidden: VerticalReservation { .init(top: lease.top, bottom: 0) }
+    var shown: VerticalReservation { .init(top: lease.top + distance, bottom: -distance) }
+
+    init?(lease: SpaceLease, distance: CGFloat, panel: CGRect, document: CGRect, edges: VerticalReservation) {
+        guard lease.pinnedToolbar == nil, lease.top < 0, document == panel, !panel.isEmpty,
+              distance > 0, distance <= panel.height / 10,
+              edges == VerticalReservation(top: lease.top, bottom: 0) else { return nil }
+        self.lease = lease
+        self.distance = distance
+    }
+
+    func owns(home: NativeSpaces.Home, tiles: [UInt64]?, edges: VerticalReservation?) -> Bool {
+        home.matches(lease) && tiles == [lease.tile] && edges == shown
+    }
+
+    enum Recovery { case retry, restore, discard }
+
+    /// Missing transition data is different from a definite change of owner.
+    /// Never interpret an unreadable reservation as a completed restoration.
+    func recovery(home: NativeSpaces.Home?, tiles: [UInt64]?, edges: VerticalReservation?) -> Recovery {
+        guard let home, home.id == lease.space, home.uuid == lease.uuid else { return .discard }
+        guard home.pid > 0, home.window != 0 else { return .retry }
+        guard home.matches(lease) else { return .discard }
+        guard let tiles, !tiles.isEmpty, let edges else { return .retry }
+        return owns(home: home, tiles: tiles, edges: edges) ? .restore : .discard
+    }
+}
+
 /// AX accepts the request before the fullscreen Space exists. Match only the
 /// requested window during that transition, even when one app has many Spaces.
 struct FullscreenRequest: Equatable {
