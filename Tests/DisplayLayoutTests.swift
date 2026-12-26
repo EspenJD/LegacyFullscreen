@@ -48,4 +48,18 @@ struct DisplayLayoutTests {
             #expect(!other.eligible)
         }
     }
+
+    @Test func restoringAfterUnplugKeepsTitleBarOnTheRemainingDisplay() {
+        let normal = CGRect(x: -1480, y: 500, width: 800, height: 500)
+        let screen = CGRect(origin: .zero, size: bounds.size)
+        let visible = CGRect(x: 0, y: 70, width: 1512, height: 879)
+        #expect(DisplayLayout.restoredFrame(normal, from: bounds, to: bounds, visible: bounds) == normal)
+        #expect(DisplayLayout.restoredFrame(normal, from: bounds, to: screen, visible: visible)
+                == CGRect(x: 32, y: 356, width: 800, height: 500))
+        let large = CGRect(x: -1650, y: 400, width: 1660, height: 930)
+        let restored = DisplayLayout.restoredFrame(large, from: bounds, to: screen, visible: visible)
+        #expect(restored.size == large.size)
+        #expect(restored.minX == visible.minX)
+        #expect(restored.maxY == visible.maxY)
+    }
 }

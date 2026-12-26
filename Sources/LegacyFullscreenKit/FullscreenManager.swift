@@ -43,6 +43,7 @@ public final class FullscreenManager: NSObject {
         running = true
         self.policy = policy
         native?.menu.recoverInterruptedReveal()
+        native?.menu.recoverPreviewReveal()
         restoration.onError = { [weak self] in self?.result($0) }
         restoration.onRequest = { [weak self] in self?.requested($0) }
         restoration.update(policy)
@@ -147,9 +148,11 @@ public final class FullscreenManager: NSObject {
     }
 
     @objc private func terminated(_ notification: Notification) {
-        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              leases.values.contains(where: { $0.pid == app.processIdentifier }) else { return }
-        changed()
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        if app.bundleIdentifier == FullscreenPolicy.controllerID + ".Probe" {
+            native?.menu.recoverPreviewReveal()
+        }
+        if leases.values.contains(where: { $0.pid == app.processIdentifier }) { changed() }
     }
 
     @objc private func changed() {

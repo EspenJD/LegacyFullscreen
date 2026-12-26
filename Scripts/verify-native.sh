@@ -49,6 +49,7 @@ check '^SETTLED .*mode=extended edge=true '
 cycle --standalone --exclude --policy-cycle
 check '^ENTER .*fs=true .*mode=system edge=false .*stock=true '
 check '^POLICY_PROTECT .*mode=protected edge=true .*protected=true '
+check '^REPLACED_CONTENT .*mode=protected edge=true .*protected=true '
 check '^POLICY_EXCLUDE .*fs=true .*mode=system edge=false .*stock=true '
 for stage in ENTER POLICY_EXCLUDE; do
     if ! grep "^$stage " <<<"$report" | grep -Fq "$baseline mode=system "; then

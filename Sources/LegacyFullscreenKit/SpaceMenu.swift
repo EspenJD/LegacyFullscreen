@@ -89,14 +89,25 @@ final class SpaceMenu {
 
     /// The visibility override can outlive the process, even across Space changes.
     /// Only undo an override we started on the built-in panel.
-    func recoverInterruptedReveal() {
+    func recoverInterruptedReveal(in defaults: UserDefaults = .standard) {
         guard overrideDisplay == nil,
-              let saved = UserDefaults.standard.object(forKey: revealKey) as? NSNumber else { return }
+              let saved = defaults.object(forKey: revealKey) as? NSNumber else { return }
         let display = saved.uint32Value
         if CGDisplayIsBuiltin(display) != 0, visibility(connection(), display) == 1 {
             setVisibility(connection(), display, 0)
+            guard visibility(connection(), display) == 0 else { return }
         }
-        UserDefaults.standard.removeObject(forKey: revealKey)
+        defaults.removeObject(forKey: revealKey)
+    }
+
+    /// The bundled test window journals in its own defaults. It may never
+    /// launch again after a crash, so the controller also checks at termination.
+    func recoverPreviewReveal() {
+        let identifier = FullscreenPolicy.controllerID + ".Probe"
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .contains(where: { !$0.isTerminated }),
+            let defaults = UserDefaults(suiteName: identifier) else { return }
+        recoverInterruptedReveal(in: defaults)
     }
 
     func beginReveal(on display: CGDirectDisplayID, keyboard: Bool = false,

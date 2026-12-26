@@ -124,6 +124,11 @@ final class ProbeApp: LegacyFullscreenDelegate, NSApplicationDelegate {
             host.localPolicy = policy
             try? await Task.sleep(for: .milliseconds(100))
             report("POLICY_" + mode.rawValue.uppercased())
+            if mode == .protect, let original = host.contentView {
+                host.contentView = TestPattern()
+                try? await Task.sleep(for: .milliseconds(100))
+                if original.additionalSafeAreaInsets.top == 0 { report("REPLACED_CONTENT") }
+            }
         }
     }
 
