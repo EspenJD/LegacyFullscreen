@@ -129,6 +129,12 @@ struct SpaceLayoutTests {
             #expect(move.restorePoint(for: original) == nil)
             #expect(move.restorePoint(for: shown.offsetBy(dx: 0, dy: 1)) == nil)
             #expect(move.restorePoint(for: shown.insetBy(dx: 1, dy: 0)) == nil)
+            #expect(move.recovery(document: nil, originalDocument: panel, child: shown) == .retry)
+            #expect(move.recovery(document: panel, originalDocument: panel, child: nil) == .retry)
+            #expect(move.recovery(document: panel, originalDocument: panel, child: shown) == .move(original.origin))
+            #expect(move.recovery(document: panel, originalDocument: panel, child: original) == .discard)
+            #expect(move.recovery(document: panel.offsetBy(dx: 0, dy: 33),
+                                  originalDocument: panel, child: shown) == .discard)
         }
     }
 

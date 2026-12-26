@@ -36,6 +36,7 @@ public final class FullscreenManager: NSObject {
     private var fullscreenCommand: Task<Void, Never>?
     private var backgroundMenu: Task<Void, Never>?
     private var toolbarLookup: Task<Void, Never>?
+    private var toolbars: [UInt64: ToolbarPlacement] = [:]
     private var detectedToolbar: (home: NativeSpaces.Home, id: CGWindowID)?
     private var edge: SystemTopEdge? {
         didSet {
@@ -474,7 +475,10 @@ public final class FullscreenManager: NSObject {
         }
         edge?.stop()
         edge = nil
-        let new = SystemTopEdge(lease: lease, panel: panel, native: native, delay: policy.delayMilliseconds)
+        let toolbar = toolbars[space] ?? ToolbarPlacement()
+        toolbars[space] = toolbar
+        let new = SystemTopEdge(lease: lease, panel: panel, native: native,
+                                delay: policy.delayMilliseconds, toolbar: toolbar)
         new.filterLost = { [weak self] in
             guard let self, self.edge?.lease == lease else { return }
             self.motionFilterFailed = true
@@ -536,6 +540,13 @@ public final class FullscreenManager: NSObject {
         guard native.pendingSlide?.lease != lease, let homes = native.homes() else { return }
         let home = homes.first { $0.id == lease.space }
         let tiles = home?.matches(lease) == true ? native.menu.tileIDs(in: lease.space) : nil
+        if let toolbar = toolbars[lease.space], lease.ownership(home: home, tiles: tiles) == .confirmed,
+           !toolbar.prepareForRelease() {
+            result("Could not restore the title bar")
+            // Give a busy app bounded retries before releasing the Space. A
+            // revoked AX grant must never prevent returning to system layout.
+            if running, WindowControl.granted, toolbar.releaseFailures < 3 { return }
+        }
         guard lease.release(home: home, tiles: tiles,
                             readTop: { native.reservedTop(in: lease.space) },
                             clearTop: { native.setTop(0, in: lease.space) },
@@ -553,6 +564,7 @@ public final class FullscreenManager: NSObject {
             edge = nil
         }
         leases.removeValue(forKey: lease.space)
+        toolbars.removeValue(forKey: lease.space)?.cancelRestore()
         releasing.remove(lease.space)
         recovered.remove(lease.space)
         connected.remove(lease.space)

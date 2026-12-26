@@ -96,7 +96,8 @@ final class SystemTopEdge {
     private var observeUntil = ContinuousClock.now
     private var placement: Task<Void, Never>?
     private var movingAlongEdge = false
-    private let lights = TrafficLights()
+    private let toolbar: ToolbarPlacement
+    private var lights: TrafficLights { toolbar.lights }
     var controlsResult: ((String) -> Void)?
     var needsRecovery: (() -> Void)?
     var filterLost: (() -> Void)?
@@ -110,10 +111,11 @@ final class SystemTopEdge {
     var filtersMotion: Bool { tap != nil }
     var tracksMotion: Bool { tap != nil || monitor != nil }
 
-    init(lease: SpaceLease, panel: NativeSpaces.Panel, native: NativeSpaces, delay: Int?) {
+    init(lease: SpaceLease, panel: NativeSpaces.Panel, native: NativeSpaces, delay: Int?, toolbar: ToolbarPlacement) {
         self.lease = lease
         self.panel = panel
         self.native = native
+        self.toolbar = toolbar
         push = PushRecognizer(delay: delay)
         push.reveal = { [weak self] in self?.allowPush($0) }
     }
@@ -153,7 +155,7 @@ final class SystemTopEdge {
         monitor = nil
         removeTap()
         placement?.cancel()
-        lights.restoreBeforeLayoutChange()
+        if !restoringLayout { toolbar.restoreAfterReveal() }
         if reveal != .hidden { finishRetraction(restoringLayout: restoringLayout) }
     }
 
@@ -451,6 +453,7 @@ final class SystemTopEdge {
 
     private func placeControls(fromKeyboard: Bool) {
         guard WindowControl.granted, native.slide?.lease != lease else { return }
+        toolbar.cancelRestore()
         placement?.cancel()
         movingAlongEdge = false
         placement = Task { [weak self] in
@@ -460,6 +463,7 @@ final class SystemTopEdge {
             var moves = 0
             var misses = 0
             var sentLocation = false
+            var animatingChild: CGWindowID?
             for attempt in 0..<22 {
                 do {
                     // AppKit can defer its toolbar until lateral movement stops.
@@ -473,6 +477,12 @@ final class SystemTopEdge {
                 } catch { return }
                 guard let self, self.running, !self.reveal.acceptsPush else { return }
                 guard self.menu.revealAmount(in: self.space) >= 0.999 else { continue }
+                // Avoid re-walking the same hidden toolbar on every animation
+                // frame. Periodically discover again in case AppKit replaced it.
+                if let child = animatingChild, !attempt.isMultiple(of: 4),
+                   let geometry = WindowControl.geometry(of: child, owner: self.lease.pid),
+                   geometry.alpha < 1 { continue }
+                animatingChild = nil
                 guard self.isCurrent else { return }
                 let result = await self.lights.place(self.lease, on: self.panel.bounds,
                     menuHeight: self.panel.menuHeight, fromKeyboard: fromKeyboard)
@@ -505,7 +515,9 @@ final class SystemTopEdge {
                         self.controlsResult?("Controls did not settle")
                         return
                     }
-                case .animating: continue
+                case .animating(let child):
+                    animatingChild = child
+                    continue
                 case .accessDenied:
                     self.controlsResult?("Access denied")
                     return
@@ -593,7 +605,7 @@ final class SystemTopEdge {
         placement?.cancel()
         placement = nil
         endSlide()
-        if running { Task { [lights] in await lights.restore() } }
+        if running { toolbar.restoreAfterReveal() }
         if reveal.ownsOverride { menu.endReveal(on: panel.id) }
         // Preserve an edge contact that arrived during the hide animation.
         if !reveal.acceptsPush { inTrigger = false }
