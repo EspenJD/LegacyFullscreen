@@ -140,4 +140,63 @@ struct SpaceLayoutTests {
         #expect(!home(pid: 8).matches(lease))
         #expect(!home(window: 99).matches(lease))
     }
+
+    @Test func missingSpaceIdentityIsNotAnExit() throws {
+        func snapshot(_ entry: [String: Any]) -> [NativeSpaces.Home]? {
+            let display: [String: Any] = [
+                "Display Identifier": "display", "Current Space": ["id64": 42], "Spaces": [entry]
+            ]
+            return NativeSpaces.parseHomes([display])
+        }
+        let raw: [String: Any] = ["id64": 42, "uuid": "A", "type": 4, "pid": 7, "fs_wid": 98]
+        #expect(snapshot(["type": 0, "id64": 42]) == [])
+        for key in ["id64", "uuid", "type"] {
+            #expect(snapshot(raw.filter { $0.key != key }) == nil)
+        }
+        #expect(snapshot(["type": 4, "id64": 42, "uuid": ""]) == nil)
+        #expect(snapshot(["type": 4, "id64": 0, "uuid": "A"]) == nil)
+        let home = try #require(snapshot(raw)?.first)
+        #expect(home == .init(id: 42, uuid: "A", display: "display", current: true, pid: 7, window: 98))
+    }
+
+    @Test func releaseRequiresOwnerAndVerifiedWrites() {
+        let lease = SpaceLease(space: 42, uuid: "A", tile: 43, pid: 7, window: 98, top: -33, requested: true)
+        func home(_ pid: Int32 = 7, _ window: UInt32 = 98, _ uuid: String = "A") -> NativeSpaces.Home {
+            .init(id: 42, uuid: uuid, display: "panel", current: true, pid: pid, window: window)
+        }
+        var current: CGFloat?
+        var writes = [String]()
+        var acceptTop = false
+        var acceptBackdrop = false
+        func release(_ owner: NativeSpaces.Home?, _ tiles: [UInt64]? = [43]) -> Bool {
+            lease.release(home: owner, tiles: tiles, readTop: { current }, clearTop: {
+                writes.append("top")
+                if acceptTop { current = 0 }
+            }, restoreBackdrop: { writes.append("backdrop"); return acceptBackdrop })
+        }
+        #expect(!release(home()))
+        current = -33
+        #expect(!release(home(0)))
+        #expect(!release(home(7, 0)))
+        #expect(!release(home(), nil))
+        #expect(!release(home(), []))
+        #expect(release(nil))
+        #expect(release(home(8)))
+        #expect(release(home(7, 97)))
+        #expect(release(home(7, 98, "B")))
+        #expect(release(home(), [44]))
+        #expect(release(home(), [43, 44]))
+        current = -34
+        #expect(release(home()))
+        #expect(writes.isEmpty)
+        current = -33
+        #expect(!release(home()))
+        #expect(writes == ["top"])
+        acceptTop = true
+        #expect(!release(home()))
+        #expect(writes == ["top", "top", "backdrop"])
+        acceptBackdrop = true
+        #expect(release(home()))
+        #expect(writes == ["top", "top", "backdrop", "backdrop"])
+    }
 }

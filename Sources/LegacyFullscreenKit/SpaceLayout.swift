@@ -74,6 +74,34 @@ struct SpaceLease: Codable, Equatable {
     func owns(space: UInt64, uuid: String, top: CGFloat) -> Bool {
         self.space == space && self.uuid == uuid && self.top == top && top < 0
     }
+
+    enum Ownership { case unknown, lost, confirmed }
+
+    func ownership(home: NativeSpaces.Home?, tiles: [UInt64]?) -> Ownership {
+        guard let home, home.id == space, home.uuid == uuid else { return .lost }
+        guard home.pid > 0, home.window != 0 else { return .unknown }
+        guard home.matches(self) else { return .lost }
+        guard let tiles, !tiles.isEmpty else { return .unknown }
+        return tiles == [tile] ? .confirmed : .lost
+    }
+
+    /// Never clear another window's reservation. A zero top can mean that
+    /// only the backdrop still needs restoring after an interrupted cleanup.
+    func release(home: NativeSpaces.Home?, tiles: [UInt64]?, readTop: () -> CGFloat?,
+                 clearTop: () -> Void, restoreBackdrop: () -> Bool) -> Bool {
+        switch ownership(home: home, tiles: tiles) {
+        case .unknown: return false
+        case .lost: return true
+        case .confirmed: break
+        }
+        guard let current = readTop() else { return false }
+        if current != 0 {
+            guard owns(space: space, uuid: uuid, top: current) else { return true }
+            clearTop()
+            guard readTop() == 0 else { return false }
+        }
+        return restoreBackdrop()
+    }
 }
 
 struct VerticalReservation: Equatable {
@@ -107,11 +135,13 @@ struct MenuSlide: Codable, Equatable {
     /// Missing transition data is different from a definite change of owner.
     /// Never interpret an unreadable reservation as a completed restoration.
     func recovery(home: NativeSpaces.Home?, tiles: [UInt64]?, edges: VerticalReservation?) -> Recovery {
-        guard let home, home.id == lease.space, home.uuid == lease.uuid else { return .discard }
-        guard home.pid > 0, home.window != 0 else { return .retry }
-        guard home.matches(lease) else { return .discard }
-        guard let tiles, !tiles.isEmpty, let edges else { return .retry }
-        return owns(home: home, tiles: tiles, edges: edges) ? .restore : .discard
+        switch lease.ownership(home: home, tiles: tiles) {
+        case .lost: return .discard
+        case .unknown: return .retry
+        case .confirmed:
+            guard let edges else { return .retry }
+            return edges == shown ? .restore : .discard
+        }
     }
 }
 
