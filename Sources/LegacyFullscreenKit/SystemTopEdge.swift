@@ -253,7 +253,7 @@ final class SystemTopEdge {
             }
             defer { inTrigger = trigger }
             if reveal == .native && filtersMotion {
-                if region == .edge && event.type == .mouseMoved { push.move(event) }
+                if region == .edge && event.type == .mouseMoved { push.move(event, withholding: false) }
                 else { push.reset() }
             }
             if reveal == .keyboard {
@@ -279,7 +279,7 @@ final class SystemTopEdge {
         }
         inTrigger = true
         guard filtersMotion else { return false }
-        if region == .edge { push.move(event) } else { push.reset() }
+        if region == .edge { push.move(event, withholding: true) } else { push.reset() }
         return reveal.acceptsPush
     }
 

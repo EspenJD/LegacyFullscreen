@@ -93,13 +93,35 @@ struct DockPushTests {
         return move
     }
 
-    @Test @MainActor func timedPushUsesTheLastWithheldMovementOnce() throws {
-        let push = PushRecognizer(delay: 250)
+    @MainActor private func recognizer(delay: Int) -> PushRecognizer {
+        PushRecognizer(delay: delay) { .init(preferences: [:], overrideMilliseconds: $0) }
+    }
+
+    @Test @MainActor func forwardedPushKeepsOnlyTheOriginalLocation() throws {
+        let push = recognizer(delay: 250)
         var triggers: [PushRecognizer.Trigger] = []
         push.reveal = { triggers.append($0) }
-        for time: UInt64 in [0, 60, 120] { push.move(try movement(at: time)) }
+        for time: UInt64 in [0, 60, 120] { push.move(try movement(at: time), withholding: false) }
+        let last = try movement(at: 190, x: 635)
+        push.move(last, withholding: false)
+        last.location = .zero
+        push.deadlineReached(at: 0.25)
+        push.deadlineReached(at: 0.26)
+        #expect(triggers.count == 1)
+        guard case let .forwarded(location) = triggers.first else {
+            Issue.record("An already delivered event must never be reposted.")
+            return
+        }
+        #expect(location == CGPoint(x: 635, y: 0))
+    }
+
+    @Test @MainActor func timedPushUsesTheLastWithheldMovementOnce() throws {
+        let push = recognizer(delay: 250)
+        var triggers: [PushRecognizer.Trigger] = []
+        push.reveal = { triggers.append($0) }
+        for time: UInt64 in [0, 60, 120] { push.move(try movement(at: time), withholding: true) }
         let last = try movement(at: 190, x: 581)
-        push.move(last)
+        push.move(last, withholding: true)
         // Mimic the position seen by a separate cursor query. Relative input
         // can reach the edge before any movement there has been delivered.
         last.location = CGPoint(x: 580, y: 5)
@@ -117,26 +139,26 @@ struct DockPushTests {
     }
 
     @Test @MainActor func cancelledOrExpiredPushCannotDeliverAStaleMove() throws {
-        let push = PushRecognizer(delay: 250)
+        let push = recognizer(delay: 250)
         var count = 0
         push.reveal = { _ in count += 1 }
-        push.move(try movement(at: 0))
+        push.move(try movement(at: 0), withholding: true)
         push.deadlineReached(at: 0.25)
-        for time: UInt64 in [500, 560, 620, 680] { push.move(try movement(at: time)) }
+        for time: UInt64 in [500, 560, 620, 680] { push.move(try movement(at: time), withholding: true) }
         push.reset()
         push.deadlineReached(at: 0.75)
-        for time: UInt64 in [1000, 1060, 1120, 1180] { push.move(try movement(at: time)) }
+        for time: UInt64 in [1000, 1060, 1120, 1180] { push.move(try movement(at: time), withholding: true) }
         push.updateDelay(500)
         push.deadlineReached(at: 1.25)
         #expect(count == 0)
     }
 
     @Test @MainActor func zeroDelayUsesTheCurrentEventWithoutReposting() throws {
-        let push = PushRecognizer(delay: 0)
+        let push = recognizer(delay: 0)
         var triggers: [PushRecognizer.Trigger] = []
         push.reveal = { triggers.append($0) }
         let original = try movement(at: 500)
-        push.move(original)
+        push.move(original, withholding: true)
         push.deadlineReached(at: 0.501)
         #expect(triggers.count == 1)
         guard case let .current(event) = triggers.first else {

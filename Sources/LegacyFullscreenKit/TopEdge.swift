@@ -94,7 +94,7 @@ final class TopEdge {
             push.reset()
             return
         }
-        push.move(cg)
+        push.move(cg, withholding: false)
     }
 
     private func evaluateZone(_ point: CGPoint) {

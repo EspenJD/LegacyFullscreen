@@ -9,35 +9,39 @@ final class PushRecognizer {
     enum Trigger {
         case current(CGEvent)
         case delayed(CGEvent)
+        case forwarded(CGPoint)
 
         var location: CGPoint {
             switch self {
             case .current(let event), .delayed(let event): event.location
+            case .forwarded(let point): point
             }
         }
     }
 
     private var gesture: DockPush
     private var delay: Int?
+    private let tuningForDelay: (Int?) -> DockPush.Tuning
     private var deadline: DispatchSourceTimer?
-    private var lastMove: CGEvent?
+    private var lastMove: Trigger?
     var reveal: ((Trigger) -> Void)?
 
-    init(delay: Int?) {
+    init(delay: Int?, tuning: @escaping (Int?) -> DockPush.Tuning = DockPush.Tuning.system) {
         self.delay = delay
-        gesture = DockPush(tuning: .system(overrideMilliseconds: delay))
+        tuningForDelay = tuning
+        gesture = DockPush(tuning: tuning(delay))
     }
 
     func updateDelay(_ delay: Int?) {
         guard self.delay != delay else { return }
         self.delay = delay
-        let tuning = DockPush.Tuning.system(overrideMilliseconds: delay)
+        let tuning = tuningForDelay(delay)
         guard gesture.tuning != tuning else { return }
         reset()
         gesture = DockPush(tuning: tuning)
     }
 
-    func move(_ event: CGEvent) {
+    func move(_ event: CGEvent, withholding: Bool) {
         let action = gesture.move(at: Double(event.timestamp) / 1_000_000_000,
                                   dx: event.getIntegerValueField(.mouseEventDeltaX),
                                   dy: event.getIntegerValueField(.mouseEventDeltaY))
@@ -46,7 +50,9 @@ final class PushRecognizer {
             reveal?(.current(event))
             return
         }
-        lastMove = event.copy()
+        // Local monitors and already-visible menus forward the original movement.
+        // Only a withheld event can ever need to be replayed.
+        lastMove = withholding ? event.copy().map(Trigger.delayed) : .forwarded(event.location)
         if case let .arm(delay) = action { arm(after: delay) }
     }
 
@@ -62,7 +68,7 @@ final class PushRecognizer {
         let action = gesture.timerFired(at: now)
         let move = lastMove
         reset()
-        if action == .reveal, let move { reveal?(.delayed(move)) }
+        if action == .reveal, let move { reveal?(move) }
     }
 
     private func arm(after seconds: Double) {
