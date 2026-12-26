@@ -40,7 +40,8 @@ final class ProbeApp: LegacyFullscreenDelegate, NSApplicationDelegate {
         let window = windowClass.init(contentRect: NSRect(x: 0, y: 0, width: 800, height: 480),
                               styleMask: [.titled, .resizable, .closable, .miniaturizable],
                               backing: .buffered, defer: false, screen: screen)
-        window.identifier = NSUserInterfaceItemIdentifier("Probe")
+        // Automated cycles must never consume the interactive Preview's saved session.
+        if !args.contains("--cycle") { window.identifier = NSUserInterfaceItemIdentifier("Probe") }
         if args.contains("--standalone"), let integrated = window as? LegacyFullscreenWindow {
             var policy = FullscreenPolicy()
             if args.contains("--protect") { policy.defaultMode = .protect }
@@ -87,11 +88,18 @@ final class ProbeApp: LegacyFullscreenDelegate, NSApplicationDelegate {
         let edge = window.screen?.frame == frame && local.size == frame.size
         let inset = window.contentView?.safeAreaInsets.top ?? -1
         let protected = inset > 0 && inset >= (window.screen?.safeAreaInsets.top ?? 0)
+        let stock = window.screen.map { screen in
+            let gap = screen.frame.maxY - frame.maxY
+            let camera = screen.safeAreaInsets.top
+            return camera > 0 && gap >= camera && gap <= camera + 2 &&
+                frame.origin == screen.frame.origin && frame.width == screen.frame.width &&
+                local == CGRect(origin: .zero, size: frame.size) && inset == 0
+        } ?? false
         let line = [
             stage, "pid=\(ProcessInfo.processInfo.processIdentifier)", "id=\(window.windowNumber)",
             "fs=\(window.styleMask.contains(.fullScreen))", "frame=\(frame)", "content=\(local)",
             "mode=\(mode)", "edge=\(edge)", "inset=\(inset)", "protected=\(protected)",
-            "restored=\(frame == before)"
+            "stock=\(stock)", "restored=\(frame == before)"
         ].joined(separator: " ") + "\n"
         FileHandle.standardOutput.write(Data(line.utf8))
     }
