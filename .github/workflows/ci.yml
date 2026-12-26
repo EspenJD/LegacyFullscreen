@@ -24,6 +24,8 @@ jobs:
           swift --version
       - name: Run package tests
         run: swift test --scratch-path .build/swift
+      - name: Check the push recognizer with synthetic motion
+        run: ./Scripts/benchmark-push.sh
       - name: Build and verify both signed app bundles
         run: ./Scripts/build.sh
       - name: Check hardware test fixtures
