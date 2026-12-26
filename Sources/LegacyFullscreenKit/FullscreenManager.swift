@@ -34,6 +34,7 @@ public final class FullscreenManager: NSObject {
     private var focusCheck: Task<Void, Never>?
     private var controlsCheck: Task<Void, Never>?
     private var fullscreenCommand: Task<Void, Never>?
+    private var backgroundMenu: Task<Void, Never>?
     private var toolbarLookup: Task<Void, Never>?
     private var detectedToolbar: (home: NativeSpaces.Home, id: CGWindowID)?
     private var edge: SystemTopEdge? {
@@ -101,6 +102,8 @@ public final class FullscreenManager: NSObject {
         running = false
         pending = nil
         requestedSessions.removeAll()
+        backgroundMenu?.cancel()
+        backgroundMenu = nil
         cancelCommands()
         refreshShortcutFocus()
         resetToolbarLookup()
@@ -388,7 +391,9 @@ public final class FullscreenManager: NSObject {
                     continue
                 }
                 if !connected.contains(home.id) || (home.current && activeSpace != home.id) {
-                    guard native.menu.syncBackdrop(in: home.id) else {
+                    // The foreground tracker synchronizes the backdrop during start.
+                    let attaching = home.current && NSWorkspace.shared.frontmostApplication?.processIdentifier == home.pid
+                    guard attaching || native.menu.syncBackdrop(in: home.id) else {
                         restore(lease, native: native)
                         result("Could not clear the menu backdrop")
                         continue
@@ -452,11 +457,17 @@ public final class FullscreenManager: NSObject {
     private func updateEdge(space: UInt64?, panel: NativeSpaces.Panel?, native: NativeSpaces) {
         guard running, let space, let panel, let lease = leases[space],
               NSWorkspace.shared.frontmostApplication?.processIdentifier == lease.pid else {
+            let previous = edge?.lease
             edge?.stop()
             edge = nil
+            if running, let previous, previous.space == space, native.menu.revealAmount(in: previous.space) > 0 {
+                trackBackgroundMenu(previous, native: native)
+            }
             return
         }
-        if let edge, edge.lease == lease, edge.panel.bounds == panel.bounds,
+        backgroundMenu?.cancel()
+        backgroundMenu = nil
+        if let edge, edge.tracksMotion, edge.lease == lease, edge.panel.bounds == panel.bounds,
            edge.panel.id == panel.id, edge.panel.menuHeight == panel.menuHeight {
             edge.updateDelay(policy.delayMilliseconds)
             return
@@ -464,6 +475,11 @@ public final class FullscreenManager: NSObject {
         edge?.stop()
         edge = nil
         let new = SystemTopEdge(lease: lease, panel: panel, native: native, delay: policy.delayMilliseconds)
+        new.filterLost = { [weak self] in
+            guard let self, self.edge?.lease == lease else { return }
+            self.motionFilterFailed = true
+            self.didChange?()
+        }
         new.needsRecovery = { [weak self] in
             // A stop can run inside reconcile. Retry on the next turn.
             Task { [weak self] in self?.changed() }
@@ -487,6 +503,26 @@ public final class FullscreenManager: NSObject {
         if motionFilterFailed != failed {
             motionFilterFailed = failed
             didChange?()
+        }
+    }
+
+    // Another display can take focus without hiding this Space. Clear its
+    // temporary backdrop when the native menu has finished retracting.
+    private func trackBackgroundMenu(_ lease: SpaceLease, native: NativeSpaces) {
+        backgroundMenu?.cancel()
+        backgroundMenu = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+                guard let self, self.running, self.activeSpace == lease.space, self.edge == nil,
+                      self.leases[lease.space] == lease else { return }
+                guard native.menu.revealAmount(in: lease.space) == 0 else { continue }
+                guard let homes = native.homes(),
+                      let home = homes.first(where: { $0.current && $0.matches(lease) }),
+                      lease.ownership(home: home, tiles: native.menu.tileIDs(in: lease.space)) == .confirmed,
+                      native.isExtended(lease) else { return }
+                _ = native.menu.setBackdrop(in: lease.space, opaque: false)
+                return
+            }
         }
     }
 

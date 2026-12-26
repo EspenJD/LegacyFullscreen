@@ -31,6 +31,30 @@ struct DockPushTests {
         #expect(!TopEdgeReveal.native.ownsOverride)
     }
 
+    @Test func aHeldDropdownKeepsHoverUntilEscape() {
+        var menu = MenuObservation()
+        let start = ContinuousClock.now
+        #expect(menu.sample(1, during: .retracting, at: start) == .wait)
+        #expect(menu.sample(1, during: .retracting, at: start + .milliseconds(80)) == .wait)
+        #expect(menu.sample(1, during: .retracting, at: start + .milliseconds(160)) == .tracking)
+        #expect(!TopEdgeReveal.tracking.acceptsPush)
+        #expect(!TopEdgeReveal.tracking.ownsOverride)
+        #expect(menu.sample(1, during: .tracking, at: start + .seconds(6)) == .wait)
+        #expect(menu.sample(0, during: .tracking, at: start + .seconds(7)) == .finished)
+    }
+
+    @Test func rapidReturnDistinguishesClosingFromReopening() {
+        var menu = MenuObservation()
+        let start = ContinuousClock.now
+        #expect(menu.sample(1, during: .retracting, at: start) == .wait)
+        #expect(menu.sample(0.78, during: .retracting, at: start + .milliseconds(40)) == .wait)
+        #expect(menu.sample(0.45, during: .retracting, at: start + .milliseconds(80)) == .wait)
+        #expect(menu.sample(0.62, during: .retracting, at: start + .milliseconds(96)) == .adopt)
+        #expect(menu.sample(0, during: .native, at: start + .seconds(1)) == .finished)
+        #expect(menu.sample(0, during: .hidden, at: start + .seconds(2)) == .wait)
+        #expect(menu.sample(0.2, during: .hidden, at: start + .seconds(3)) == .adopt)
+    }
+
     @Test func cursorCoalescesAgainstTheLastDeliveredMove() {
         var cursor = TopEdgeCursor()
         let start = DispatchTime(uptimeNanoseconds: 1_000_000_000)
@@ -151,6 +175,21 @@ struct DockPushTests {
         push.updateDelay(500)
         push.deadlineReached(at: 1.25)
         #expect(count == 0)
+    }
+
+    @Test @MainActor func aClickBetweenMovementAndExpiryCancelsThePreClickPush() throws {
+        for button in [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown] {
+            let push = recognizer(delay: 250)
+            var count = 0
+            push.reveal = { _ in count += 1 }
+            for time: UInt64 in [0, 60, 120, 190] {
+                push.move(try movement(at: time), withholding: true)
+            }
+            #expect(!push.cancelForButtonDown(.mouseMoved))
+            #expect(push.cancelForButtonDown(button))
+            push.deadlineReached(at: 0.25)
+            #expect(count == 0)
+        }
     }
 
     @Test @MainActor func zeroDelayUsesTheCurrentEventWithoutReposting() throws {

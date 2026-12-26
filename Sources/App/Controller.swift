@@ -41,6 +41,7 @@ final class Controller {
     private(set) var lastResult = "Waiting for fullscreen"
     private(set) var lastControls = "Not checked"
     private(set) var accessibilityGranted = WindowControl.granted
+    @ObservationIgnored private var canPostEvents = CGPreflightPostEventAccess()
     private(set) var motionFilterFailed = false
     @ObservationIgnored private let manager = FullscreenManager()
     @ObservationIgnored var didChange: (() -> Void)?
@@ -144,8 +145,10 @@ final class Controller {
 
     @objc func refreshAccess() {
         let granted = WindowControl.granted
-        guard granted != accessibilityGranted else { return }
+        let posting = CGPreflightPostEventAccess()
+        guard granted != accessibilityGranted || posting != canPostEvents else { return }
         accessibilityGranted = granted
+        canPostEvents = posting
         manager.refreshAccess()
         syncWindowShortcuts()
     }
@@ -206,6 +209,11 @@ final class Controller {
         panel = NSScreen.screens.first { LegacyFullscreenWindow.supportsDisplay($0) }
         syncGlobalShortcuts()
         syncWindowShortcuts()
+    }
+
+    func refreshDiagnostics() {
+        refresh()
+        if manager.motionFilterFailed { manager.refreshAccess() }
     }
 
     func refreshApplications() {

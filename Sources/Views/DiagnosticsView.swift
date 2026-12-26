@@ -28,7 +28,7 @@ struct DiagnosticsView: View {
                 LabeledContent("Dock push duration", value: "\(controller.dockDelay) ms")
                 LabeledContent("LegacyFullscreen", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development")
             }
-            Button("Refresh Diagnostics", systemImage: "arrow.clockwise", action: controller.refresh)
+            Button("Refresh Diagnostics", systemImage: "arrow.clockwise", action: controller.refreshDiagnostics)
         }
         .formStyle(.grouped)
         .onAppear(perform: controller.refresh)

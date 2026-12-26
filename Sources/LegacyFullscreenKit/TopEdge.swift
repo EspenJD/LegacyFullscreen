@@ -90,10 +90,7 @@ final class TopEdge {
 
     private func process(_ event: NSEvent) {
         guard active, window?.isKeyWindow == true, let cg = event.cgEvent else { return }
-        if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
-            push.reset()
-            return
-        }
+        if push.cancelForButtonDown(cg.type) { return }
         let location = cg.location
         evaluateZone(location)
         guard active, !permitted, originalOptions != nil else { return }

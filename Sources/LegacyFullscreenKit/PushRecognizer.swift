@@ -64,6 +64,12 @@ final class PushRecognizer {
         gesture.exit()
     }
 
+    func cancelForButtonDown(_ type: CGEventType) -> Bool {
+        guard type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown else { return false }
+        reset()
+        return true
+    }
+
     func deadlineReached(at now: TimeInterval) {
         let action = gesture.timerFired(at: now)
         let move = lastMove

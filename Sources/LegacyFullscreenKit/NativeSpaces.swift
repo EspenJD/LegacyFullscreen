@@ -42,6 +42,7 @@ final class NativeSpaces {
     let menu: SpaceMenu
     private let slideKey = "LegacyFullscreen.interruptedMenuSlide.v1"
     private(set) var slide: MenuSlide?
+    private(set) var slideGeneration: UInt64 = 0
     private(set) var pendingSlide: MenuSlide?
     private let copyDisplays: Displays
     private let copyValues: Values
@@ -166,6 +167,7 @@ final class NativeSpaces {
         // The native reservation can survive a forced quit. Record exactly
         // what we are about to change before touching the WindowServer.
         UserDefaults.standard.set(data, forKey: slideKey)
+        slideGeneration &+= 1
         slide = move
         setVertical(move.shown, in: lease.space)
         return true

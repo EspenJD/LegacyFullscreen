@@ -17,7 +17,7 @@ enum TopEdgeRegion {
 /// Input is rearmed as soon as the pointer leaves the controls. The native
 /// hide animation can still be running when a second push starts.
 enum TopEdgeReveal {
-    case hidden, native, pointer, keyboard, retracting
+    case hidden, native, pointer, keyboard, retracting, tracking
 
     var acceptsPush: Bool { self == .hidden || self == .retracting }
     var ownsOverride: Bool { self == .pointer || self == .keyboard }
@@ -28,8 +28,28 @@ enum TopEdgeReveal {
         switch self {
         case .hidden: current > 0
         case .retracting: current > previous
-        case .native, .pointer, .keyboard: false
+        case .native, .pointer, .keyboard, .tracking: false
         }
+    }
+}
+
+/// A dropdown can keep the menu fully visible after we release the override.
+/// Allow the usual hide to start before treating a stationary bar as tracking.
+struct MenuObservation {
+    enum Action { case wait, adopt, tracking, finished }
+    private var previous = 1.0
+    private var fullSince: ContinuousClock.Instant?
+
+    mutating func sample(_ amount: Double, during phase: TopEdgeReveal, at now: ContinuousClock.Instant) -> Action {
+        defer { previous = amount }
+        if amount <= 0, phase != .hidden { return .finished }
+        if phase.openedNatively(previous: previous, current: amount) { return .adopt }
+        if phase == .retracting, amount >= 0.999 {
+            if let fullSince {
+                if now - fullSince >= .milliseconds(160) { return .tracking }
+            } else { fullSince = now }
+        } else { fullSince = nil }
+        return .wait
     }
 }
 
@@ -72,14 +92,14 @@ final class SystemTopEdge {
     private var cursor = TopEdgeCursor()
     private var cursorTask: Task<Void, Never>?
     private var monitor: Any?
-    private var retracting: Task<Void, Never>?
-    private var waitingForMenu: Task<Void, Never>?
+    private var menuObserver: Task<Void, Never>?
     private var observeUntil = ContinuousClock.now
     private var placement: Task<Void, Never>?
     private var movingAlongEdge = false
     private let lights = TrafficLights()
     var controlsResult: ((String) -> Void)?
     var needsRecovery: (() -> Void)?
+    var filterLost: (() -> Void)?
     private var reveal = TopEdgeReveal.hidden
     private var reachedControls = false
     private var controlsHeight: CGFloat = 0
@@ -88,6 +108,7 @@ final class SystemTopEdge {
     private let trace = CommandLine.arguments.contains("--trace-fullscreen")
 
     var filtersMotion: Bool { tap != nil }
+    var tracksMotion: Bool { tap != nil || monitor != nil }
 
     init(lease: SpaceLease, panel: NativeSpaces.Panel, native: NativeSpaces, delay: Int?) {
         self.lease = lease
@@ -101,26 +122,19 @@ final class SystemTopEdge {
         guard !running else { return false }
         running = true
         if AXIsProcessTrusted(), CGPreflightPostEventAccess() { installTap() }
-        if tap == nil {
-            // macOS still reveals on hover without Accessibility. Restore the real
-            // menu's opacity before that happens so the menu remains usable.
-            monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
-                MainActor.assumeIsolated {
-                    if let cg = event.cgEvent { _ = self?.motion(cg) }
-                }
-            }
-        }
+        if tap == nil { installHoverMonitor() }
         if trace { print("EDGE \(space) accessibility=\(AXIsProcessTrusted()) tap=\(tap != nil) monitor=\(monitor != nil)") }
-        guard tap != nil || monitor != nil else {
+        guard tracksMotion else {
             running = false
             return false
         }
         cursor.passed(at: .now())
         if menu.revealAmount(in: space) > 0 {
             allow(force: false)
+            guard reveal == .native else { stop(); return false }
             observeRetraction()
         } else {
-            _ = menu.setBackdrop(in: space, opaque: false)
+            guard menu.setBackdrop(in: space, opaque: false) else { stop(); return false }
             // A Space switch can move a stationary pointer into the hot region.
             observeNativeReveal()
         }
@@ -133,19 +147,31 @@ final class SystemTopEdge {
         running = false
         cancelCursor()
         push.reset()
-        retracting?.cancel()
-        retracting = nil
-        waitingForMenu?.cancel()
-        waitingForMenu = nil
+        menuObserver?.cancel()
+        menuObserver = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        removeTap()
+        placement?.cancel()
+        lights.restoreBeforeLayoutChange()
+        if reveal != .hidden { finishRetraction(restoringLayout: restoringLayout) }
+    }
+
+    private func installHoverMonitor() {
+        // Without a working tap the native menu can still open on a move or a drag.
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged,
+            .rightMouseDragged, .otherMouseDragged]) { [weak self] event in
+            MainActor.assumeIsolated {
+                if let cg = event.cgEvent { _ = self?.motion(cg, at: cg.location) }
+            }
+        }
+    }
+
+    private func removeTap() {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
         source = nil
         tap = nil
-        placement?.cancel()
-        lights.restoreBeforeLayoutChange()
-        if reveal != .hidden { finishRetraction(restoringLayout: restoringLayout) }
     }
 
     private func installTap() {
@@ -157,19 +183,31 @@ final class SystemTopEdge {
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                     owner.push.reset()
                     owner.cancelCursor()
+                    owner.inTrigger = false
                     if owner.reveal.ownsOverride {
                         owner.releaseOverride()
                         owner.observeRetraction()
                     }
                     owner.observeNativeReveal()
-                    if owner.running, let tap = owner.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                    if owner.running, let tap = owner.tap {
+                        if type == .tapDisabledByTimeout, AXIsProcessTrusted(), CGPreflightPostEventAccess() {
+                            CGEvent.tapEnable(tap: tap, enable: true)
+                        }
+                        if !CGEvent.tapIsEnabled(tap: tap) {
+                            owner.removeTap()
+                            owner.installHoverMonitor()
+                            owner.filterLost?()
+                            if owner.monitor == nil { owner.needsRecovery?() }
+                        }
+                    }
                     return false
                 }
                 return owner.filter(event)
             }
             return consume ? nil : Unmanaged.passUnretained(event)
         }
-        let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                                    .leftMouseDown, .rightMouseDown, .otherMouseDown]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                            options: .defaultTap, eventsOfInterest: mask,
@@ -179,6 +217,7 @@ final class SystemTopEdge {
         self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
+        if !CGEvent.tapIsEnabled(tap: port) { removeTap() }
     }
 
     private func cancelCursor() {
@@ -188,13 +227,21 @@ final class SystemTopEdge {
     }
 
     private func filter(_ event: CGEvent) -> Bool {
-        guard motion(event) else {
+        let point = event.location
+        if push.cancelForButtonDown(event.type) {
+            // A complete press and release can fall between movement and timer
+            // expiry. Cancel the pre-click movement and always pass the click.
+            inTrigger = false
+            cancelCursor()
+            cursor.passed(at: .now())
+            return false
+        }
+        guard motion(event, at: point) else {
             cursorTask?.cancel()
             cursorTask = nil
             cursor.passed(at: .now())
             return false
         }
-        let point = event.location
         guard let delay = cursor.hold(point, at: .now()), cursorTask == nil else { return true }
         if delay == .zero { return displayPointer(at: point) }
         cursorTask = Task { [weak self] in
@@ -232,21 +279,19 @@ final class SystemTopEdge {
         return true
     }
 
-    private func motion(_ event: CGEvent) -> Bool {
+    private func motion(_ event: CGEvent, at point: CGPoint) -> Bool {
         guard running else { return false }
-        let point = event.location
-        let depth = point.y - panel.bounds.minY
-        let inside = panel.bounds.contains(point)
         let region = TopEdgeRegion(point, on: panel.bounds)
         let trigger = region != .outside
-        if reveal == .native, trigger, !inTrigger, menu.revealAmount(in: space) == 0 {
+        if reveal == .native || reveal == .tracking, trigger, !inTrigger, menu.revealAmount(in: space) == 0 {
             finishRetraction()
         }
         // The system can reveal during a Space transition or a native gesture
         // even with a working tap. Track that animation independently of the
         // push. A drag still passes through without starting a push.
-        if trigger && reveal.acceptsPush { observeNativeReveal() }
         if !reveal.acceptsPush {
+            let depth = point.y - panel.bounds.minY
+            let inside = panel.bounds.contains(point)
             let inControls = inside && depth <= panel.menuHeight + max(controlsHeight, panel.menuHeight)
             if trigger, placement != nil, event.getIntegerValueField(.mouseEventDeltaX) != 0 {
                 movingAlongEdge = true
@@ -264,22 +309,32 @@ final class SystemTopEdge {
                 if inControls { reachedControls = true }
                 if inside && !reachedControls { return false }
             }
-            if !inControls {
+            if !inControls && reveal != .tracking {
                 releaseOverride()
                 observeRetraction()
             }
             return false
         }
         if !trigger || event.type != .mouseMoved {
+            if trigger { observeNativeReveal() }
             if inTrigger {
                 push.reset()
                 inTrigger = false
             }
             return false
         }
+        guard filtersMotion else { observeNativeReveal(); return false }
+        // Check the complete Space once on contact, and again before deferred
+        // delivery. Don't copy the entire Space tree for routine movement.
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == lease.pid,
+              inTrigger || isCurrent else {
+            inTrigger = false
+            push.reset()
+            return false
+        }
         inTrigger = true
-        guard filtersMotion else { return false }
         if region == .edge { push.move(event, withholding: true) } else { push.reset() }
+        if reveal.acceptsPush { observeNativeReveal() }
         return reveal.acceptsPush
     }
 
@@ -316,38 +371,69 @@ final class SystemTopEdge {
 
     private func observeNativeReveal() {
         guard running, reveal.acceptsPush else { return }
+        // Re-entering after the fast sampling window should not have to wait
+        // for a slow dropdown check. There is only one reader of menu progress.
+        if .now >= observeUntil {
+            menuObserver?.cancel()
+            menuObserver = nil
+        }
         observeUntil = .now + .milliseconds(500)
-        guard waitingForMenu == nil else { return }
-        waitingForMenu = Task { [weak self] in
-            defer { if !Task.isCancelled { self?.waitingForMenu = nil } }
-            var previous = 1.0
-            while let self, self.running, self.reveal.acceptsPush, !Task.isCancelled {
+        observeRetraction()
+    }
+
+    private func observeRetraction() {
+        guard running, menuObserver == nil else { return }
+        menuObserver = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.menuObserver = nil } }
+            var observation = MenuObservation()
+            var fastChecks = 24
+            while let self, self.running, !Task.isCancelled, !self.reveal.ownsOverride {
+                let now = ContinuousClock.now
                 let amount = self.menu.revealAmount(in: self.space)
-                if self.reveal.openedNatively(previous: previous, current: amount), self.isCurrent {
-                    self.allow(force: false)
-                    self.observeRetraction()
+                switch observation.sample(amount, during: self.reveal, at: now) {
+                case .finished:
+                    self.finishRetraction()
                     return
+                case .tracking:
+                    self.reveal = .tracking
+                    self.flushHeldMovement()
+                    self.push.reset()
+                case .adopt:
+                    guard self.isCurrent else { return }
+                    self.allow(force: false)
+                case .wait: break
                 }
-                previous = amount
-                if .now >= self.observeUntil { return }
-                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                let nearEdge = self.reveal.acceptsPush && now < self.observeUntil
+                if !nearEdge && self.reveal == .hidden { return }
+                // An external dropdown can close with Escape long after the
+                // animation. There may be no subsequent pointer movement.
+                let delay = nearEdge ? 16 : (fastChecks > 0 ? 40 : 160)
+                if !nearEdge && fastChecks > 0 { fastChecks -= 1 }
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
             }
         }
+    }
+
+    private func flushHeldMovement() {
+        if cursorTask != nil, let point = cursor.position, inTrigger, NSEvent.pressedMouseButtons == 0, isCurrent {
+            _ = displayPointer(at: point)
+        }
+        cancelCursor()
     }
 
     private func allow(force: Bool, fromKeyboard: Bool = false) {
         guard reveal.acceptsPush || (force && reveal == .native),
               menu.setBackdrop(in: space, opaque: true) else { return }
         // A custom short delay can win the race with the preceding hide.
-        waitingForMenu?.cancel()
-        waitingForMenu = nil
-        retracting?.cancel()
-        retracting = nil
+        // A native or keyboard reveal can overtake the 40 ms cursor hold.
+        // Only an actual, outstanding physical move should update the cursor.
+        if !force || fromKeyboard { flushHeldMovement() } else { cancelCursor() }
         if force {
+            menuObserver?.cancel()
+            menuObserver = nil
             push.reset()
             inTrigger = false
         }
-        cancelCursor()
         reveal = .native
         reachedControls = false
         if force {
@@ -463,6 +549,11 @@ final class SystemTopEdge {
             controlsResult?("Window position unchanged")
             return
         }
+        // Revalidation can fail before the first sample, including during a
+        // focus change. Only a confirmed placement may outlive this task.
+        var confirmed = false
+        let generation = native.slideGeneration
+        defer { if !confirmed, native.slideGeneration == generation { endSlide() } }
         // Confirm both the document size and the actual event targets.
         // WindowServer can finish its move before the app lays out its buttons.
         for _ in 0..<5 {
@@ -472,13 +563,13 @@ final class SystemTopEdge {
                   frame.size == panel.bounds.size else { break }
             if frame == panel.bounds.offsetBy(dx: 0, dy: panel.menuHeight),
                await lights.canHit(buttons, in: lease, offset: panel.menuHeight) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, isCurrent, !reveal.acceptsPush else { return }
+                confirmed = true
                 controlsResult?("Embedded buttons")
                 return
             }
         }
         guard !Task.isCancelled else { return }
-        endSlide()
         controlsResult?("Embedded buttons unavailable")
     }
 
@@ -497,8 +588,8 @@ final class SystemTopEdge {
     }
 
     private func finishRetraction(restoringLayout: Bool = false) {
-        retracting?.cancel()
-        retracting = nil
+        menuObserver?.cancel()
+        menuObserver = nil
         placement?.cancel()
         placement = nil
         endSlide()
@@ -512,24 +603,5 @@ final class SystemTopEdge {
             _ = menu.setBackdrop(in: space, opaque: !running && menu.revealAmount(in: space) > 0)
         }
         if trace { print("HIDE \(space)") }
-    }
-
-    private func observeRetraction() {
-        guard retracting == nil else { return }
-        retracting = Task { [weak self] in
-            // A dropdown can hold the native menu open after the pointer
-            // leaves. Dismissing it with Escape sends no further mouse event.
-            var fastChecks = 24
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(fastChecks > 0 ? 40 : 160)) } catch { return }
-                guard let self, self.running else { return }
-                if self.menu.revealAmount(in: self.space) <= 0 {
-                    self.retracting = nil
-                    self.finishRetraction()
-                    return
-                }
-                if fastChecks > 0 { fastChecks -= 1 }
-            }
-        }
     }
 }
