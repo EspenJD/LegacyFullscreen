@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 730 600" role="img" aria-labelledby="t d">
+  <title id="t">LegacyFullscreen Settings, General page</title>
+  <desc id="d">Illustration of the Settings window. A sidebar lists General, Applications, Shortcuts and Diagnostics. The General page shows the enable switch, fullscreen coverage for all apps, the Behind camera layout, the green button override, the menu bar reveal with a 250 millisecond delay, and the application options.</desc>
+  <style>
+    text { font: 13px -apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif; fill: #1d1d1f }
+    .strong { font-weight: 700 }
+    .title { font-size: 15px; font-weight: 700 }
+    .quiet { fill: #6b6b72 }
+    .end { text-anchor: end }
+    .window { fill: #f6f6f8 }
+    .side { fill: #e9ecf2 }
+    .chosen { fill: #d3d8e2 }
+    .group { fill: #ececf0 }
+    .button { fill: #fff; stroke: #d5d5dc }
+    .line { stroke: #dcdce1; fill: none }
+    .rim { stroke: #b9bcc6; fill: none }
+    .off { fill: #c9c9d0 }
+    .on { fill: #0a7aff }
+    .icon { stroke: #0a7aff; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
+    .chevron { stroke: #6b6b72; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
+    .good { fill: #1c7d36 }
+    .check { stroke: #fff }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #f2f2f5 }
+      .quiet { fill: #a3a3ad }
+      .window { fill: #1f1f23 }
+      .side { fill: #292b33 }
+      .chosen { fill: #40444f }
+      .group { fill: #2a2a2f }
+      .button { fill: #37373d; stroke: #4b4b53 }
+      .line { stroke: #3a3a40 }
+      .rim { stroke: #55565f }
+      .off { fill: #55555d }
+      .on { fill: #1a86ff }
+      .icon { stroke: #4ba3ff }
+      .chevron { stroke: #a3a3ad }
+      .good { fill: #4cd964 }
+      .check { stroke: #14351c }
+    }
+  </style>
+  <defs>
+    <linearGradient id="mark" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#5145d6"/><stop offset=".5" stop-color="#0a7aff"/><stop offset="1" stop-color="#4fd8f5"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%"><feGaussianBlur stdDeviation="9"/></filter>
+    <path id="chevrons" class="chevron" d="M-3.5 -2.5L0 -6L3.5 -2.5M-3.5 2.5L0 6L3.5 2.5"/>
+    <g id="yes"><rect x="-38" y="-10" width="38" height="20" rx="10" class="on"/><rect x="-24" y="-8" width="22" height="16" rx="8" fill="#fff"/></g>
+    <g id="no"><rect x="-38" y="-10" width="38" height="20" rx="10" class="off"/><rect x="-36" y="-8" width="22" height="16" rx="8" fill="#fff"/></g>
+  </defs>
+  <rect x="20" y="24" width="690" height="552" rx="18" opacity=".28" filter="url(#shadow)"/>
+  <g transform="translate(20 14)">
+    <rect width="690" height="556" rx="18" class="window"/>
+    <rect x="8" y="8" width="175" height="540" rx="12" class="side"/>
+    <circle cx="27" cy="27" r="7" fill="#ff5f57"/>
+    <circle cx="50" cy="27" r="7" fill="#febc2e"/>
+    <circle cx="73" cy="27" r="7" fill="#28c840"/>
+    <rect x="16" y="52" width="159" height="30" rx="8" class="chosen"/>
+    <g transform="translate(34 67)" class="icon"><circle r="2.5"/><circle r="5.5"/><path d="M0 -5.5V-8M0 5.5V8M-5.5 0H-8M5.5 0H8M-3.9 -3.9L-5.6 -5.6M3.9 3.9L5.6 5.6M-3.9 3.9L-5.6 5.6M3.9 -3.9L5.6 -5.6"/></g>
+    <g transform="translate(34 97)" class="icon"><rect x="-7" y="-7" width="5.5" height="5.5" rx="1.5"/><rect x="1.5" y="-7" width="5.5" height="5.5" rx="1.5"/><rect x="-7" y="1.5" width="5.5" height="5.5" rx="1.5"/><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5"/></g>
+    <g transform="translate(34 127)" class="icon"><rect x="-8.5" y="-5.5" width="17" height="11" rx="2.5"/><path d="M-5 -2H-4.9M-1.7 -2H-1.6M1.6 -2H1.7M4.9 -2H5M-3.5 2H3.5"/></g>
+    <path transform="translate(34 157)" class="icon" d="M-8.5 1H-5L-2.5 -6L1 6L3.5 -2L5 1H8.5"/>
+    <text x="52" y="71.5">General</text>
+    <text x="52" y="101.5">Applications</text>
+    <text x="52" y="131.5">Shortcuts</text>
+    <text x="52" y="161.5">Diagnostics</text>
+    <circle cx="33" cy="526" r="7" class="good"/>
+    <path d="M30 526.2L32.2 528.6L36.2 523.6" class="check" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="46" y="530.5" class="good">Enabled</text>
+    <text x="207" y="33" class="title">General</text>
+    <rect x="512.5" y="12.5" width="161" height="30" rx="15" class="button"/>
+    <path d="M527 22H540V33H527ZM527 25H540" class="chevron"/>
+    <text x="549" y="32">Open Test Window</text>
+    <rect x="207" y="56" width="467" height="258" rx="12" class="group"/>
+    <g transform="translate(221 66)">
+      <rect width="85" height="58" rx="7" fill="#000"/>
+      <rect x="3" y="3" width="79" height="52" rx="5" fill="url(#mark)"/>
+      <path d="M35 28V20.5H42.5M35.5 21L41.5 27M50 30V37.5H42.5M49.5 37L43.5 31" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="34" width="17" height="8" rx="3" fill="#000"/>
+    </g>
+    <text x="320" y="91" class="title">LegacyFullscreen</text>
+    <text x="320" y="110" class="quiet">Built-in Retina Display</text>
+    <use href="#yes" x="660" y="95"/>
+    <text x="221" y="156.5">Fullscreen coverage</text>
+    <text x="660" y="156.5" class="quiet end">All apps</text>
+    <text x="221" y="192.5">Default layout</text>
+    <text x="646" y="192.5" class="end">Behind camera</text>
+    <use href="#chevrons" x="656" y="188"/>
+    <text x="221" y="228.5">Override green fullscreen button</text>
+    <use href="#yes" x="660" y="224"/>
+    <text x="221" y="264.5">Remember fullscreen between launches</text>
+    <use href="#no" x="660" y="260"/>
+    <text x="221" y="300.5">Animate integrated windows</text>
+    <use href="#yes" x="660" y="296"/>
+    <path d="M219 134H662M219 170H662M219 206H662M219 242H662M219 278H662" class="line"/>
+    <text x="221" y="342" class="strong">Menu bar</text>
+    <rect x="207" y="352" width="467" height="72" rx="12" class="group"/>
+    <text x="221" y="374.5">Reveal in other apps</text>
+    <text x="660" y="374.5" class="quiet end">Push at top edge</text>
+    <text x="221" y="410.5">Reveal delay</text>
+    <text x="646" y="410.5" class="end">Match Dock · 250 ms</text>
+    <use href="#chevrons" x="656" y="406"/>
+    <path d="M219 388H662" class="line"/>
+    <text x="221" y="452" class="strong">Application</text>
+    <rect x="207" y="462" width="467" height="72" rx="12" class="group"/>
+    <text x="221" y="484.5">Show in</text>
+    <text x="646" y="484.5" class="end">Menu bar</text>
+    <use href="#chevrons" x="656" y="480"/>
+    <text x="221" y="520.5">Launch at login</text>
+    <use href="#no" x="660" y="516"/>
+    <path d="M219 498H662" class="line"/>
+    <rect x=".5" y=".5" width="689" height="555" rx="17.5" class="rim"/>
+  </g>
+</svg>
