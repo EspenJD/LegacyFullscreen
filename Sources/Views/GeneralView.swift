@@ -62,12 +62,18 @@ struct GeneralView: View {
                 Picker("Show in", selection: $controller.presentation) {
                     ForEach(Presentation.allCases) { value in Text(value.label).tag(value) }
                 }
-                Toggle("Launch at login", isOn: Binding(
-                    get: { controller.loginStatus == .enabled || controller.loginStatus == .requiresApproval },
-                    set: controller.setLogin))
-                    .disabled(controller.changingLogin)
                 if controller.loginStatus == .requiresApproval {
-                    Button("Open Login Items", action: SMAppService.openSystemSettingsLoginItems)
+                    LabeledContent("Launch at login") {
+                        Text("Approval required").foregroundStyle(.secondary)
+                        Button("Open Login Items", action: SMAppService.openSystemSettingsLoginItems)
+                        Button("Remove") { controller.setLogin(false) }
+                            .disabled(controller.changingLogin)
+                    }
+                } else {
+                    Toggle("Launch at login", isOn: Binding(
+                        get: { controller.loginStatus == .enabled },
+                        set: { controller.setLogin($0) }))
+                        .disabled(controller.changingLogin)
                 }
             }
         }
