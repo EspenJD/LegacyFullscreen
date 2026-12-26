@@ -133,8 +133,12 @@ final class SpaceMenu {
         release?.cancel()
         release = nil
         let connection = connection()
-        if visibility(connection, display) == 1 { setVisibility(connection, display, 0) }
         overrideDisplay = nil
+        if visibility(connection, display) == 1 {
+            setVisibility(connection, display, 0)
+            // Retain the journal for startup recovery if the write failed.
+            guard visibility(connection, display) == 0 else { return }
+        }
         UserDefaults.standard.removeObject(forKey: revealKey)
     }
 

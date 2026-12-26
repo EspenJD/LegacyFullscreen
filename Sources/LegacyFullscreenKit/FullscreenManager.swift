@@ -29,7 +29,7 @@ public final class FullscreenManager: NSObject {
     private var declined = Set<String>()
     private var activeSpace: UInt64?
     private var pending: FullscreenRequest?
-    private var trackingFocus = false
+    private var requiresWindowFocus = false
     private var focus: WindowFocus?
     private var focusCheck: Task<Void, Never>?
     private var controlsCheck: Task<Void, Never>?
@@ -136,7 +136,7 @@ public final class FullscreenManager: NSObject {
     public var needsFullscreenHotKey: Bool {
         guard running, policy.enabled, let app = NSWorkspace.shared.frontmostApplication,
               app.activationPolicy == .regular, let panel = native?.panel(), shouldExtend(app) else { return false }
-        guard trackingFocus else { return true }
+        guard requiresWindowFocus else { return true }
         guard let focus, focus.pid == app.processIdentifier else { return false }
         return WindowControl.belongsToPanel(focus.frame, panel: panel.bounds)
     }
@@ -144,12 +144,12 @@ public final class FullscreenManager: NSObject {
     public var needsControlsHotKey: Bool {
         guard running, policy.enabled, let edge,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == edge.lease.pid else { return false }
-        return !trackingFocus || focus?.matches(edge.lease) == true
+        return !requiresWindowFocus || focus?.matches(edge.lease) == true
     }
 
     public func revealControls() {
         guard needsControlsHotKey, let edge else { return }
-        guard trackingFocus else { edge.revealFromKeyboard(); return }
+        guard requiresWindowFocus else { edge.revealFromKeyboard(); return }
         controlsCheck?.cancel()
         controlsCheck = Task { [weak self, weak edge] in
             guard let edge, let target = await WindowAccess.shared.focusedWindow(edge.lease.pid),
@@ -184,13 +184,17 @@ public final class FullscreenManager: NSObject {
 
     @objc private func refreshShortcutFocus() {
         let app = NSWorkspace.shared.frontmostApplication
-        let shouldTrack = running && policy.enabled && NSScreen.screens.count > 1 &&
-            WindowControl.granted && app?.activationPolicy == .regular && app.map(shouldExtend) == true
-        guard shouldTrack || trackingFocus else { return }
-        trackingFocus = shouldTrack
-        let pid = shouldTrack ? app?.processIdentifier : nil
+        // Without access we cannot disambiguate two focused documents of the
+        // same process on separate displays. Leave the shortcut to that app.
+        let multiple = running && policy.enabled && NSScreen.screens.count > 1
+        guard multiple || requiresWindowFocus else { return }
+        let changedRequirement = multiple != requiresWindowFocus
+        requiresWindowFocus = multiple
+        let canObserve = multiple && WindowControl.granted && app.map(shouldExtend) == true
+        let pid = canObserve ? app?.processIdentifier : nil
         if focus?.pid != pid { focus = nil }
         focusCheck?.cancel()
+        if changedRequirement { shortcutsDidChange?() }
         focusCheck = Task { [weak self] in
             let next = await WindowAccess.shared.observeFocus(of: pid)
             guard !Task.isCancelled, let self else { return }

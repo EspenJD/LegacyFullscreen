@@ -120,6 +120,18 @@ struct PolicyTests {
         #expect(defaults.object(forKey: key) == nil)
     }
 
+    @Test func expiredRelaunchStopsBeforeConsultingAnotherApp() async {
+        do {
+            _ = try await WindowAccess.shared.setFullscreen(true, pid: 0, panel: .zero,
+                                                           deadline: .now - .milliseconds(1))
+            Issue.record("An expired request should fail")
+        } catch WindowControl.Failure.timedOut {
+            // The deadline check precedes even the first focused-window lookup.
+        } catch {
+            Issue.record("Unexpected error for an expired request: \(error)")
+        }
+    }
+
     @Test @MainActor func shortcutUsesPhysicalKeyAndUsualModifiers() throws {
         func event(_ flags: NSEvent.ModifierFlags, _ letter: String, _ code: UInt16) throws -> NSEvent {
             try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
