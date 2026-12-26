@@ -32,8 +32,10 @@ public struct Shortcut: Codable, Hashable, Sendable {
 
     public init?(event: NSEvent) {
         let flags = Self.normalized(event.modifierFlags)
-        guard event.type == .keyDown, !flags.intersection([.control, .option, .command]).isEmpty,
-              let text = event.charactersIgnoringModifiers?.uppercased(), text.count == 1,
+        guard event.type == .keyDown, !flags.intersection([.control, .option, .command]).isEmpty else { return nil }
+        // charactersIgnoringModifiers preserves Shift, turning e.g. 1 into !.
+        let base = flags.contains(.shift) ? event.characters(byApplyingModifiers: []) : nil
+        guard let text = (base ?? event.charactersIgnoringModifiers)?.uppercased(), text.count == 1,
               let character = text.first, character.isLetter || character.isNumber || character == " " else { return nil }
         self.character = text == " " ? "Space" : text
         keyCode = event.keyCode

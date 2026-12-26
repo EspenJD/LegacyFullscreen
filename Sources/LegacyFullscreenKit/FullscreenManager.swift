@@ -11,6 +11,7 @@ public final class FullscreenManager: NSObject {
     public private(set) var lastResult = "Waiting for fullscreen"
     public private(set) var lastControls = "Not checked"
     public var didChange: (() -> Void)?
+    public var shortcutsDidChange: (() -> Void)?
 
     private static let leaseKey = "activeSpaceReservations.v1"
     private let log = Logger(subsystem: FullscreenPolicy.controllerID, category: "Spaces")
@@ -32,7 +33,7 @@ public final class FullscreenManager: NSObject {
     private var detectedToolbar: (home: NativeSpaces.Home, id: CGWindowID)?
     private var edge: SystemTopEdge? {
         didSet {
-            if oldValue?.lease != edge?.lease { didChange?() }
+            if oldValue?.lease != edge?.lease { shortcutsDidChange?() }
         }
     }
     private let restoration = FullscreenRestoration()

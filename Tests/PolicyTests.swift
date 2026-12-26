@@ -60,6 +60,13 @@ struct PolicyTests {
         policy.defaultMode = .exclude
         #expect(policy.mode(for: "other") == .exclude)
         #expect(policy.mode(for: "preview") == .protect)
+        #expect(policy.hasActiveLayouts)
+        #expect(!policy.extendsOrdinaryApps)
+        policy.overrides["editor"] = .extend
+        #expect(policy.extendsOrdinaryApps)
+        policy.enabled = false
+        #expect(!policy.hasActiveLayouts)
+        #expect(!policy.extendsOrdinaryApps)
     }
 
     @Test func preferencesRoundTripAndInvalidValues() throws {
@@ -101,5 +108,9 @@ struct PolicyTests {
         #expect(!shortcut.matches(try event([.command, .control], "f", 4)))
         #expect(!shortcut.matches(try event([.command, .control, .shift], "f", 3)))
         #expect(Shortcut(event: try event(.option, " ", 49))?.label == "⌥Space")
+        let shifted = try event([.control, .shift], "!", 18)
+        if shifted.characters(byApplyingModifiers: []) == "1" {
+            #expect(Shortcut(event: shifted)?.label == "⌃⇧1")
+        }
     }
 }

@@ -50,6 +50,7 @@ struct ShortcutsView: View {
     private func start(_ action: ShortcutAction) {
         finish()
         recording = action
+        controller.beginRecording()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             MainActor.assumeIsolated {
                 if event.isARepeat { return }
@@ -67,11 +68,17 @@ struct ShortcutsView: View {
             }
             return nil
         }
+        if monitor == nil {
+            finish()
+            controller.issue = "The shortcut recorder could not start."
+        }
     }
 
     private func finish() {
+        guard recording != nil else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         recording = nil
+        controller.endRecording()
     }
 }
