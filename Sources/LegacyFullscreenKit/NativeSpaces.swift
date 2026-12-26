@@ -42,6 +42,7 @@ final class NativeSpaces {
     let menu: SpaceMenu
     private let slideKey = "LegacyFullscreen.interruptedMenuSlide.v1"
     private(set) var slide: MenuSlide?
+    private(set) var slideGeneration: UInt64 = 0
     private(set) var pendingSlide: MenuSlide?
     private let copyDisplays: Displays
     private let copyValues: Values
@@ -91,17 +92,25 @@ final class NativeSpaces {
     }
 
     func homes() -> [Home]? {
-        guard let list = copyDisplays(menu.connectionID)?.takeRetainedValue() as? [[String: Any]],
-              !list.isEmpty else { return nil }
+        guard let list = copyDisplays(menu.connectionID)?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        return Self.parseHomes(list)
+    }
+
+    // A missing entry is proof of exit only in a complete snapshot. In particular
+    // a fullscreen Space can temporarily lack its UUID during a transition.
+    nonisolated static func parseHomes(_ list: [[String: Any]]) -> [Home]? {
+        guard !list.isEmpty else { return nil }
         var result: [Home] = []
         for display in list {
-            guard let key = display["Display Identifier"] as? String,
+            guard let key = display["Display Identifier"] as? String, !key.isEmpty,
                   let current = display["Current Space"] as? [String: Any],
                   let activeID = (current["id64"] as? NSNumber)?.uint64Value,
-                  let spaces = display["Spaces"] as? [[String: Any]] else { return nil }
-            for space in spaces where (space["type"] as? NSNumber)?.intValue == 4 {
+                  let spaces = display["Spaces"] as? [[String: Any]], !spaces.isEmpty else { return nil }
+            for space in spaces {
+                guard let type = space["type"] as? NSNumber else { return nil }
+                guard type.intValue == 4 else { continue }
                 guard let id = (space["id64"] as? NSNumber)?.uint64Value, id > 0,
-                      let uuid = space["uuid"] as? String, !uuid.isEmpty else { continue }
+                      let uuid = space["uuid"] as? String, !uuid.isEmpty else { return nil }
                 let pid = (space["pid"] as? NSNumber)?.int32Value ?? 0
                 let window = (space["fs_wid"] as? NSNumber)?.uint32Value ?? 0
                 result.append(Home(id: id, uuid: uuid, display: key, current: activeID == id,
@@ -112,14 +121,20 @@ final class NativeSpaces {
     }
 
     func reservedTop(in space: UInt64) -> CGFloat? {
-        reservation(in: space)?.top
+        guard let top = reservedArea(in: space)?["Top"] as? NSNumber, top.doubleValue.isFinite else { return nil }
+        return CGFloat(top.doubleValue)
+    }
+
+    private func reservedArea(in space: UInt64) -> [String: Any]? {
+        guard let values = copyValues(menu.connectionID, space)?.takeRetainedValue() as? [String: Any],
+              let manager = values["TileLayoutManager"] as? [String: Any] else { return nil }
+        return manager["ReservedArea"] as? [String: Any]
     }
 
     func reservation(in space: UInt64) -> VerticalReservation? {
-        guard let values = copyValues(menu.connectionID, space)?.takeRetainedValue() as? [String: Any],
-              let manager = values["TileLayoutManager"] as? [String: Any],
-              let area = manager["ReservedArea"] as? [String: Any],
-              let top = area["Top"] as? NSNumber, let bottom = area["Bottom"] as? NSNumber else { return nil }
+        guard let area = reservedArea(in: space),
+              let top = area["Top"] as? NSNumber, let bottom = area["Bottom"] as? NSNumber,
+              top.doubleValue.isFinite, bottom.doubleValue.isFinite else { return nil }
         return VerticalReservation(top: CGFloat(top.doubleValue), bottom: CGFloat(bottom.doubleValue))
     }
 
@@ -152,6 +167,7 @@ final class NativeSpaces {
         // The native reservation can survive a forced quit. Record exactly
         // what we are about to change before touching the WindowServer.
         UserDefaults.standard.set(data, forKey: slideKey)
+        slideGeneration &+= 1
         slide = move
         setVertical(move.shown, in: lease.space)
         return true

@@ -55,13 +55,15 @@ final class TopEdge {
 
     func start() -> Bool {
         guard let window, !active, menu.setBackdrop(in: space, opaque: false) else { return false }
-        menu.recoverInterruptedReveal()
         active = true
         opaque = false
         hideToolbar()
         originalMouseEvents = window.acceptsMouseMovedEvents
         window.acceptsMouseMovedEvents = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]) { [weak self] event in
+        NotificationCenter.default.addObserver(self, selector: #selector(menuTrackingEnded),
+            name: NSMenu.didEndTrackingNotification, object: nil)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged,
+            .rightMouseDragged, .otherMouseDragged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.process(event) }
             return event
         }
@@ -74,6 +76,7 @@ final class TopEdge {
         active = false
         retractControls()
         endOverride()
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didEndTrackingNotification, object: nil)
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         window?.acceptsMouseMovedEvents = originalMouseEvents
@@ -87,6 +90,7 @@ final class TopEdge {
 
     private func process(_ event: NSEvent) {
         guard active, window?.isKeyWindow == true, let cg = event.cgEvent else { return }
+        if push.cancelForButtonDown(cg.type) { return }
         let location = cg.location
         evaluateZone(location)
         guard active, !permitted, originalOptions != nil else { return }
@@ -94,7 +98,15 @@ final class TopEdge {
             push.reset()
             return
         }
-        push.move(cg)
+        push.move(cg, withholding: false)
+    }
+
+    // Menu tracking consumes the movement back into the document. Escape
+    // can then dismiss the dropdown without sending another mouse event.
+    @objc private func menuTrackingEnded() {
+        guard active, permitted else { return }
+        if let point = CGEvent(source: nil)?.location { evaluateZone(point) }
+        if permitted && !forcingReveal { awaitRetraction() }
     }
 
     private func evaluateZone(_ point: CGPoint) {
@@ -153,6 +165,7 @@ final class TopEdge {
             awaitRetraction()
             return
         }
+        if permitted && !forcingReveal && menu.revealAmount(in: space) <= 0 { finishRetraction() }
         reveal(fromKeyboard: true)
     }
 
@@ -189,7 +202,7 @@ final class TopEdge {
     private func awaitRetraction() {
         guard settling == nil else { return }
         settling = Task { [weak self] in
-            // If a menu is held open, stop sampling and resume on the next event.
+            // A held dropdown resumes this check when menu tracking ends.
             // There is no polling loop while a fullscreen window is idle.
             for _ in 0..<24 {
                 do { try await Task.sleep(for: .milliseconds(40)) } catch { return }

@@ -29,6 +29,12 @@ open class LegacyFullscreenWindow: NSWindow {
         didSet { refreshPolicy() }
     }
 
+    open override var contentView: NSView? {
+        didSet {
+            if entered, oldValue !== contentView { reconcile() }
+        }
+    }
+
     private var policy = FullscreenPolicy()
     private var mode: FullscreenPolicy.Mode = .exclude
     private var controller: NSRunningApplication?
@@ -37,6 +43,9 @@ open class LegacyFullscreenWindow: NSWindow {
     private var madeTitlebarTransparent = false
     private var originalAnimation: AnimationBehavior?
     private var priorFrame: NSRect?
+    private var priorScreen: NSRect?
+    private enum DirectTransition { case entry, exit }
+    private var directTransition: DirectTransition?
     private var previousInset: CGFloat?
     private weak var insetOwner: NSView?
     private var entered = false
@@ -62,6 +71,7 @@ open class LegacyFullscreenWindow: NSWindow {
     }
 
     private func prepare() {
+        SpaceMenu.shared?.recoverInterruptedReveal()
         let center = NotificationCenter.default
         for (name, selector) in [
             (NSWindow.willEnterFullScreenNotification, #selector(willEnter)),
@@ -121,16 +131,22 @@ open class LegacyFullscreenWindow: NSWindow {
         let available = readPolicy()
         var next = available ?? FullscreenPolicy()
         if available == nil { next.enabled = false }
-        if next.mode(for: appID) == .exclude { requested = false }
+        // A pause doesn't end a shortcut-only fullscreen session. The window's
+        // identity becomes available after init, even if policy hasn't changed.
+        if available != nil, !next.rememberFullscreen || (next.overrides[appID] ?? next.defaultMode) == .exclude,
+           let restorationKey, UserDefaults.standard.bool(forKey: restorationKey) {
+            UserDefaults.standard.removeObject(forKey: restorationKey)
+        }
         let nextMode = next.mode(for: appID, requested: requested)
         if next == policy && mode == nextMode { return }
         let previousMode = mode
         let delayChanged = policy.delayMilliseconds != next.delayMilliseconds
+        let memoryChanged = policy.rememberFullscreen != next.rememberFullscreen
         policy = next
         mode = nextMode
-        if available != nil, localPolicy == nil, !policy.rememberFullscreen || policy.mode(for: appID) == .exclude,
-           let restorationKey { UserDefaults.standard.removeObject(forKey: restorationKey) }
         guard entered, !leaving else { return }
+        if delayChanged { session?.updateDelay(policy.delayMilliseconds) }
+        guard previousMode != mode || memoryChanged else { return }
         if previousMode != mode {
             removeInset()
             if mode == .exclude {
@@ -148,9 +164,7 @@ open class LegacyFullscreenWindow: NSWindow {
                 setFrame(layout.bounds, display: true)
             }
         }
-        if delayChanged { session?.updateDelay(policy.delayMilliseconds) }
         reconcile()
-        rememberIfNeeded()
     }
 
     open override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -181,6 +195,7 @@ open class LegacyFullscreenWindow: NSWindow {
         refreshPolicy()
         leaving = false
         priorFrame = frame
+        priorScreen = screen?.frame
         fullscreenState = .entering
         if extendsCurrentDisplay, toolbar?.isVisible == true, !titlebarAppearsTransparent {
             madeTitlebarTransparent = true
@@ -203,15 +218,9 @@ open class LegacyFullscreenWindow: NSWindow {
     }
 
     @objc private func didEnter() {
+        directTransition = nil
         entered = true
         reconcile()
-        rememberIfNeeded()
-    }
-
-    private func rememberIfNeeded() {
-        if policy.rememberFullscreen, mode != .exclude, session != nil, let restorationKey {
-            UserDefaults.standard.set(true, forKey: restorationKey)
-        }
     }
 
     @objc private func reconcile() {
@@ -242,6 +251,10 @@ open class LegacyFullscreenWindow: NSWindow {
         }
         if session == nil { beginSession(menu: menu, space: space) }
         if session != nil { fullscreenState = mode == .protect ? .protected : .extended }
+        // A fullscreen window can be on another Space without owning the menu.
+        if policy.rememberFullscreen, let restorationKey, !UserDefaults.standard.bool(forKey: restorationKey) {
+            UserDefaults.standard.set(true, forKey: restorationKey)
+        }
     }
 
     @objc private func activate() {
@@ -273,6 +286,7 @@ open class LegacyFullscreenWindow: NSWindow {
         deactivate()
         removeInset()
         entered = false
+        directTransition = nil
         if let originalAnimation { animationBehavior = originalAnimation }
         originalAnimation = nil
         if madeTitlebarTransparent { titlebarAppearsTransparent = false }
@@ -292,27 +306,39 @@ open class LegacyFullscreenWindow: NSWindow {
         refreshPolicy()
         fullscreenState = .windowed
         priorFrame = nil
+        priorScreen = nil
         if let restorationKey { UserDefaults.standard.removeObject(forKey: restorationKey) }
     }
 
     func enterWithoutWindowAnimation(on screen: NSScreen) {
         if priorFrame == nil { priorFrame = frame }
+        if priorScreen == nil { priorScreen = screen.frame }
+        directTransition = .entry
         styleMask.insert(.fullScreen)
         setFrame(screen.frame, display: true)
     }
 
     func exitWithoutWindowAnimation() {
+        directTransition = .exit
+        let target = screen
         styleMask.remove(.fullScreen)
-        if let priorFrame { setFrame(priorFrame, display: true, animate: false) }
+        guard var destination = priorFrame else { return }
+        if let target, let priorScreen {
+            destination = DisplayLayout.restoredFrame(destination, from: priorScreen, to: target.frame,
+                                                      visible: target.visibleFrame)
+        }
+        setFrame(destination, display: true, animate: false)
     }
 
-    func transitionFailed(entering: Bool) {
+    /// Forward both NSWindowDelegate failure callbacks here when using a
+    /// delegate other than LegacyFullscreenDelegate.
+    public func transitionFailed(entering: Bool) {
         if entering {
-            if !usesSystemWindowAnimation { exitWithoutWindowAnimation() }
+            if directTransition == .entry { exitWithoutWindowAnimation() }
             didExit()
         } else {
             leaving = false
-            if !usesSystemWindowAnimation, let screen { enterWithoutWindowAnimation(on: screen) }
+            if directTransition == .exit, let screen { enterWithoutWindowAnimation(on: screen) }
             didEnter()
         }
     }

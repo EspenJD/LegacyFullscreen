@@ -27,13 +27,14 @@ struct EmbeddedControls: Equatable, Sendable {
 
     /// Inspect only native window chrome. Follow a single chain of document-
     /// sized wrapper groups, never web, text, tab or scroll view content.
-    static func find(in window: AXUIElement, id: CGWindowID, panel: CGRect, menuHeight: CGFloat) -> Self? {
+    static func find(in window: AXUIElement, id: CGWindowID, panel: CGRect, menuHeight: CGFloat) throws -> Self? {
         var container = window
         for depth in 0...4 {
             var values: CFArray?
-            guard !Task.isCancelled,
-                  AXUIElementCopyAttributeValues(container, kAXChildrenAttribute as CFString,
-                                                 0, 12, &values) == .success,
+            try Task.checkCancellation()
+            let status = AXUIElementCopyAttributeValues(container, kAXChildrenAttribute as CFString, 0, 12, &values)
+            try checkTransport(status)
+            guard status == .success,
                   let children = values as? [AXUIElement], !children.isEmpty else { return nil }
             if children.count == 1, let group = children.first {
                 AXUIElementSetMessagingTimeout(group, 0.08)
@@ -47,18 +48,22 @@ struct EmbeddedControls: Equatable, Sendable {
             // insufficient evidence for shifting an entire fullscreen tile.
             guard depth > 0, children.count >= 3 else { return nil }
             var close: CGRect?, minimize: CGRect?, zoom: CGRect?
+            let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXParentAttribute, kAXEnabledAttribute, "AXFrame"] as CFArray
             for item in children {
-                guard !Task.isCancelled else { return nil }
+                try Task.checkCancellation()
                 AXUIElementSetMessagingTimeout(item, 0.08)
-                guard read(item, kAXRoleAttribute) as? String == kAXButtonRole,
-                      let role = read(item, kAXSubroleAttribute) as? String,
-                      WindowControl.number(of: item) == id,
-                      let parent = read(item, kAXParentAttribute), CFEqual(parent, window) else { continue }
+                var result: CFArray?
+                let status = AXUIElementCopyMultipleAttributeValues(item, names, [], &result)
+                try checkTransport(status)
+                guard status == .success, let attrs = result as? [AnyObject], attrs.count == 5,
+                      attrs[0] as? String == kAXButtonRole, let role = attrs[1] as? String,
+                      CFEqual(attrs[2], window), WindowControl.number(of: item) == id,
+                      let rect = rectangle(attrs[4]) else { continue }
                 switch role {
-                case kAXCloseButtonSubrole: close = frame(item)
-                case kAXMinimizeButtonSubrole: minimize = frame(item)
+                case kAXCloseButtonSubrole: close = rect
+                case kAXMinimizeButtonSubrole: minimize = rect
                 case "AXFullScreenButton", kAXZoomButtonSubrole:
-                    if read(item, kAXEnabledAttribute) as? Bool == true { zoom = frame(item) }
+                    if attrs[3] as? Bool == true { zoom = rect }
                 default: continue
                 }
             }
@@ -92,8 +97,18 @@ struct EmbeddedControls: Equatable, Sendable {
     }
 
     static func frame(_ item: AXUIElement) -> CGRect? {
+        guard let value = read(item, "AXFrame") else { return nil }
+        return rectangle(value)
+    }
+
+    static func checkTransport(_ status: AXError) throws {
+        if status == .cannotComplete { throw WindowControl.Failure.timedOut }
+        if status == .apiDisabled { throw WindowControl.Failure.accessDenied }
+    }
+
+    private static func rectangle(_ value: CFTypeRef) -> CGRect? {
         var frame = CGRect.zero
-        guard let value = read(item, "AXFrame"), CFGetTypeID(value) == AXValueGetTypeID(),
+        guard CFGetTypeID(value) == AXValueGetTypeID(),
               AXValueGetValue(value as! AXValue, .cgRect, &frame) else { return nil }
         return frame
     }

@@ -12,6 +12,7 @@ final class StockWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var scale: CGFloat = 0
     private var reachedEdge = false
     private let checkControls = CommandLine.arguments.contains("--controls")
+    private var verifiedControls = false
     private var instruction: NSTextField?
     private var checkingFrame = false
     private var changedFrame = false
@@ -83,6 +84,7 @@ final class StockWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
             print("NATIVE window=\(window.frame) content=\(content.bounds) gap=\(panel.maxY - window.frame.maxY)")
             if reachedEdge, checkControls {
                 guard await verifyControls(window, content: content) else { return }
+                verifiedControls = true
             }
             window.toggleFullScreen(nil)
         }
@@ -160,6 +162,7 @@ final class StockWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window, !window.styleMask.contains(.fullScreen), window.frame == original
         else { return finish("Window did not return to the original frame.") }
         guard reachedEdge else { return finish("Window or content missed the top edge, or the display changed.") }
+        guard !checkControls || verifiedControls else { return finish("Exited before the controls check finished.") }
         finish("PASS Stock NSWindow filled the original panel and restored its frame.")
     }
 

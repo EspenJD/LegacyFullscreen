@@ -6,7 +6,7 @@ Use the included Swift package and link the `LegacyFullscreenKit` product. A reg
 
 ## Create the window
 
-Adopt `LegacyFullscreenWindow` at construction. Give windows separate, stable identifiers. The optional `LegacyFullscreenDelegate` handles the toolbar and window animation choices. Keep a strong reference to the delegate and the window for their lifetime.
+Adopt `LegacyFullscreenWindow` at construction. Give windows separate, stable identifiers. Use `LegacyFullscreenDelegate` for toolbar and animation choices and to recover if AppKit cancels a transition. Keep a strong reference to the delegate and the window for their lifetime.
 
 ```swift
 import AppKit
@@ -37,6 +37,18 @@ final class DocumentPresenter: LegacyFullscreenDelegate {
 ```
 
 Use the existing green button or `window.toggleFullScreen(nil)`. Call `restoreFullscreenIfNeeded()` only on initial presentation. The kit never relaunches another process. An app with its own state restoration can omit this call.
+
+If your app already implements `NSWindowDelegate`, forward the failure callbacks so a cancelled transition restores the original window state.
+
+```swift
+func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    (window as? LegacyFullscreenWindow)?.transitionFailed(entering: true)
+}
+
+func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    (window as? LegacyFullscreenWindow)?.transitionFailed(entering: false)
+}
+```
 
 The window handles `fullscreenShortcut` and `controlsShortcut` locally. Both can be changed or cleared. With `overrideGreenButton` off, ordinary AppKit entry keeps system fullscreen. The configured fullscreen shortcut requests extension for this window until exit. Disable a shortcut by assigning `nil`.
 

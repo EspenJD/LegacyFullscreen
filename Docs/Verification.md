@@ -1,6 +1,27 @@
 # Native fullscreen verification
 
-## What was measured
+## Review checks on macOS 27.4
+
+On 2026-12-26, all 49 package tests passed with Swift 6.2 and 6.4. The Xcode test target also passed all 49 tests. Both Xcode 26.3 and 27.2 built the release configuration. The build script verified the signatures of the controller and its embedded test app.
+
+The rebuilt test app completed five native fullscreen cycles on the 1512 × 982 pt built-in display. The ordinary window measured 1512 × 949 pt. Extended and protected windows filled the panel, including during the cycle without animation. The protected content inset measured 32 pt and followed a replacement content view. Switching back to system fullscreen recovered the ordinary frame and content bounds. All five windows returned to their original frames. A separate read-only check matched all five windows to their live Space metadata.
+
+The independent stock AppKit window also filled the panel and restored its frame. That check used the already installed 0.3.3 controller. The browser and permission-dependent checks below describe earlier runs. They have not been repeated with the revised controller.
+
+### Pointer processing
+
+The recognizer used to copy every movement. A movement that has already reached the app now needs only its position. A movement held for later delivery still needs a copy. The following measurements compare optimized builds with commit `5ac02c9` on the same Mac.
+
+| Path | Before, ns per event | After, ns per event |
+| --- | ---: | ---: |
+| Already forwarded | 94.8 ± 1.8 | 17.9 ± 0.6 |
+| Held for possible replay | 96.9 ± 1.9 | 97.8 ± 1.3 |
+
+Values are medians and median absolute deviations from 13 alternating trials per build and path. Each trial ran 2,000 gestures of 250 prebuilt events and checked the reveal count and final position. The change reduced time spent recognizing forwarded events by about 81%. The difference on held events was within run-to-run variation. These figures cover only the recognizer and say nothing about total app CPU usage or the configured gesture delay.
+
+Run [`./Scripts/benchmark-push.sh`](../Scripts/benchmark-push.sh) to measure both paths on the current checkout. The [benchmark](../Verification/PushBenchmark.swift) uses fixed Dock timing and posts no input. CI checks the results of the gestures without imposing timing thresholds on shared runners.
+
+## Hardware measurements on macOS 27.3
 
 Tests ran on 2026-12-18 and 2026-12-19 on macOS 27.3 (26C60), Apple silicon, one built-in notched panel and the Dock at the bottom. The screen measured 1512 × 982 pt at 2× scale. The camera inset measured 32 pt. Ordinary AppKit fullscreen reserved 33 pt. The controller measures the actual gap on entry.
 
@@ -161,4 +182,4 @@ Check the pointer after granting Accessibility to the installed controller. Open
 
 For dynamic toolbars, use a local page in separate Helium and Zen profiles. With auto-hide on, leave the pointer parked on the top edge. Push upward, then move onto the green button. Confirm the menu has a solid background, the row stays reachable and the page keeps its size. Repeat with the pointer at the top while switching between the two fullscreen Spaces. Open File, move the pointer back into the page, wait at least a second and press Escape. Confirm the lower edge returns without more pointer input. Finally click green and check the original window frame.
 
-External display and Split View exclusions have automated geometry tests. Physical multi-display, live tiling, login after a real sign-in and other macOS builds remain unverified. The tests preserved the existing login setting.
+External display and Split View exclusions have automated geometry tests. Physical multi-display, live tiling, login after a real sign-in and builds beyond those listed above remain unverified. The tests preserved the existing login setting.

@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import Testing
 @testable import LegacyFullscreenKit
@@ -6,6 +7,28 @@ struct EmbeddedControlsTests {
     private let panel = CGRect(x: -1512, y: 90, width: 1512, height: 982)
     private let owner = SpaceLease(space: 42, uuid: "original", tile: 43, pid: 7, window: 98, top: -33)
     private let extended = VerticalReservation(top: -33, bottom: 0)
+
+    @Test func batchedToolbarAttributesHandlePerItemErrors() {
+        let element = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        let other = AXUIElementCreateSystemWide()
+        let missing = NSNull()
+        var error = AXError.attributeUnsupported
+        let unavailable = AXValueCreate(.axError, &error)!
+        let enabled = NSNumber(value: true)
+        #expect(TrafficLights.button(in: [enabled, unavailable, missing, element]) === element)
+        #expect(TrafficLights.button(in: [enabled, missing, element, other]) === element)
+        #expect(TrafficLights.button(in: [enabled, unavailable, missing, missing]) == nil)
+        #expect(TrafficLights.button(in: [NSNumber(value: false), element, element, other]) == nil)
+        #expect(TrafficLights.button(in: [enabled, element]) == nil)
+    }
+
+    @Test func communicationFailureStopsAScanButMissingAttributesDoNot() throws {
+        try EmbeddedControls.checkTransport(.success)
+        try EmbeddedControls.checkTransport(.attributeUnsupported)
+        try EmbeddedControls.checkTransport(.noValue)
+        #expect(throws: WindowControl.Failure.self) { try EmbeddedControls.checkTransport(.cannotComplete) }
+        #expect(throws: WindowControl.Failure.self) { try EmbeddedControls.checkTransport(.apiDisabled) }
+    }
 
     @Test func recognizesACompleteRowInsideTheCoveredBandOnly() {
         let close = CGRect(x: panel.minX + 9, y: panel.minY + 9, width: 16, height: 16)

@@ -13,7 +13,11 @@ final class Controller {
             do {
                 try policy.save(to: .standard)
                 manager.update(policy: policy)
-                syncWindowShortcuts()
+                if policy.enabled != oldValue.enabled || policy.defaultMode != oldValue.defaultMode ||
+                    policy.overrides != oldValue.overrides || policy.fullscreenShortcut != oldValue.fullscreenShortcut ||
+                    policy.controlsShortcut != oldValue.controlsShortcut {
+                    syncWindowShortcuts()
+                }
                 notifyWindows()
                 if oldValue.enabled != policy.enabled { didChange?() }
             } catch { issue = error.localizedDescription }
@@ -37,11 +41,13 @@ final class Controller {
     private(set) var lastResult = "Waiting for fullscreen"
     private(set) var lastControls = "Not checked"
     private(set) var accessibilityGranted = WindowControl.granted
+    @ObservationIgnored private var canPostEvents = CGPreflightPostEventAccess()
     private(set) var motionFilterFailed = false
     @ObservationIgnored private let manager = FullscreenManager()
     @ObservationIgnored var didChange: (() -> Void)?
     @ObservationIgnored var showSettings: (() -> Void)?
     @ObservationIgnored private let hotkeys = GlobalShortcuts()
+    @ObservationIgnored private var recording = false
 
     init() {
         do {
@@ -63,11 +69,11 @@ final class Controller {
         guard FullscreenManager.available else { return "Unavailable on this macOS build" }
         guard policy.enabled else { return "Disabled" }
         guard panel != nil else { return "No eligible display" }
-        if !policy.overrideGreenButton && (policy.defaultMode != .exclude || policy.overrides.values.contains(.extend)) {
+        if !policy.overrideGreenButton && policy.hasActiveLayouts {
             return policy.fullscreenShortcut.map { "Shortcut only · \($0.label)" } ?? "No fullscreen shortcut"
         }
         guard policy.defaultMode == .extend else {
-            return policy.overrides.values.contains(.extend) ? "Selected apps" :
+            return policy.overrides.values.contains(where: { $0 != .exclude }) ? "Selected apps" :
                 (policy.defaultMode == .protect ? "Integrated windows" : "System fullscreen")
         }
         let count = policy.overrides.values.filter { $0 == .exclude }.count
@@ -75,6 +81,9 @@ final class Controller {
     }
 
     var revealStatus: String {
+        guard policy.enabled else { return "Disabled" }
+        guard policy.extendsOrdinaryApps else { return "System fullscreen" }
+        guard panel != nil, FullscreenManager.available else { return "Unavailable" }
         if motionFilterFailed { return "Push unavailable" }
         return accessibilityGranted ? "Push at top edge" : "macOS hover"
     }
@@ -90,8 +99,8 @@ final class Controller {
             self.lastResult = self.manager.lastResult
             self.lastControls = self.manager.lastControls
             self.motionFilterFailed = self.manager.motionFilterFailed
-            self.syncWindowShortcuts()
         }
+        manager.shortcutsDidChange = { [weak self] in self?.syncWindowShortcuts() }
         manager.start(policy: policy)
         hotkeys.perform = { [weak self] action in
             switch action {
@@ -99,8 +108,7 @@ final class Controller {
             case .toggle: self?.toggle()
             case .controls: self?.manager.revealControls()
             case .fullscreen:
-                do { try self?.manager.toggleFrontmostFullscreen() }
-                catch {
+                self?.manager.toggleFrontmostFullscreen { [weak self] error in
                     self?.issue = error.localizedDescription
                     self?.showSettings?()
                 }
@@ -111,7 +119,6 @@ final class Controller {
             do {
                 let shortcut = try PropertyListDecoder().decode(Shortcut.self, from: data)
                 shortcuts[action] = shortcut
-                try hotkeys.assign(shortcut, to: action)
             } catch { issue = "\(action.label) unavailable. \(error.localizedDescription)" }
         }
         // A pre-existing global shortcut takes precedence over new defaults.
@@ -125,7 +132,6 @@ final class Controller {
         policy = next
         shortcuts[.fullscreen] = policy.fullscreenShortcut
         shortcuts[.controls] = policy.controlsShortcut
-        syncWindowShortcuts()
         refresh()
         notifyWindows()
     }
@@ -139,8 +145,10 @@ final class Controller {
 
     @objc func refreshAccess() {
         let granted = WindowControl.granted
-        guard granted != accessibilityGranted else { return }
+        let posting = CGPreflightPostEventAccess()
+        guard granted != accessibilityGranted || posting != canPostEvents else { return }
         accessibilityGranted = granted
+        canPostEvents = posting
         manager.refreshAccess()
         syncWindowShortcuts()
     }
@@ -162,13 +170,36 @@ final class Controller {
     }
 
     private func syncWindowShortcuts() {
+        guard !recording else { return }
         for action in [ShortcutAction.fullscreen, .controls] {
-            let needed = policy.enabled && (action == .fullscreen
-                ? accessibilityGranted && manager.needsFullscreenHotKey : manager.needsControlsHotKey)
             let shortcut = action == .fullscreen ? policy.fullscreenShortcut : policy.controlsShortcut
+            let needed = policy.enabled && shortcut != nil && (action == .fullscreen
+                ? accessibilityGranted && manager.needsFullscreenHotKey : manager.needsControlsHotKey)
             do { try hotkeys.assign(needed ? shortcut : nil, to: action) }
             catch { issue = "\(action.label) unavailable. \(error.localizedDescription)" }
         }
+    }
+
+    private func syncGlobalShortcuts() {
+        guard !recording else { return }
+        for action in [ShortcutAction.settings, .toggle] {
+            do { try hotkeys.assign(shortcuts[action], to: action) }
+            catch { issue = "\(action.label) unavailable. \(error.localizedDescription)" }
+        }
+    }
+
+    // Carbon delivers a registered chord before the recorder's local monitor.
+    // Temporarily unregister all four actions, including on the Settings window.
+    func beginRecording() {
+        recording = true
+        hotkeys.stop()
+    }
+
+    func endRecording() {
+        guard recording else { return }
+        recording = false
+        syncGlobalShortcuts()
+        syncWindowShortcuts()
     }
 
     func refresh() {
@@ -176,7 +207,13 @@ final class Controller {
         loginStatus = SMAppService.mainApp.status
         dockDelay = FullscreenPolicy.dockDelayMilliseconds
         panel = NSScreen.screens.first { LegacyFullscreenWindow.supportsDisplay($0) }
+        syncGlobalShortcuts()
         syncWindowShortcuts()
+    }
+
+    func refreshDiagnostics() {
+        refresh()
+        if manager.motionFilterFailed { manager.refreshAccess() }
     }
 
     func refreshApplications() {
@@ -238,11 +275,15 @@ final class Controller {
     func openPreview() {
         guard Bundle(url: previewURL)?.bundleIdentifier == FullscreenPolicy.controllerID + ".Probe" else {
             issue = "The test app is missing from this build."
+            showSettings?()
             return
         }
         Task {
             do { _ = try await NSWorkspace.shared.openApplication(at: previewURL, configuration: .init()) }
-            catch { issue = error.localizedDescription }
+            catch {
+                issue = error.localizedDescription
+                showSettings?()
+            }
         }
     }
 
@@ -254,7 +295,6 @@ final class Controller {
                 issue = "\(shortcut.label) already runs “\(other.key.label)”."
                 return
             }
-            if shortcut == shortcuts[action] { return }
         }
         do {
             if action == .fullscreen || action == .controls {

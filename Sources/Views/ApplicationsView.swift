@@ -13,6 +13,7 @@ struct ApplicationsView: View {
     }
 
     var body: some View {
+        let rows = visible
         VStack(spacing: 0) {
             HStack {
                 TextField("Filter applications", text: $filter)
@@ -21,7 +22,7 @@ struct ApplicationsView: View {
                     .buttonStyle(.glass)
             }
             .padding()
-            List(visible) { app in
+            List(rows) { app in
                 HStack(spacing: 10) {
                     Image(nsImage: app.icon).resizable().frame(width: 32, height: 32)
                     VStack(alignment: .leading, spacing: 2) {
@@ -46,7 +47,7 @@ struct ApplicationsView: View {
                 .padding(.vertical, 3)
             }
             .overlay {
-                if visible.isEmpty { ContentUnavailableView.search(text: filter) }
+                if rows.isEmpty { ContentUnavailableView.search(text: filter) }
             }
         }
         .onAppear(perform: controller.refreshApplications)

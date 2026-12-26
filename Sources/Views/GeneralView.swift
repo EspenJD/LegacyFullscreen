@@ -4,6 +4,7 @@ import ServiceManagement
 
 struct GeneralView: View {
     @Bindable var controller: Controller
+    @State private var draggedDelay: Int?
 
     var body: some View {
         Form {
@@ -50,27 +51,47 @@ struct GeneralView: View {
                 }
                 if let current = controller.policy.delayMilliseconds {
                     LabeledContent("Push duration") {
-                        Slider(value: Binding(get: { Double(current) },
-                            set: { controller.policy.delayMilliseconds = Int($0) }), in: 0...1000, step: 10)
+                        Slider(value: Binding(get: { Double(draggedDelay ?? current) },
+                            set: { value in
+                                if draggedDelay != nil { draggedDelay = Int(value) }
+                                else { controller.policy.delayMilliseconds = Int(value) }
+                            }), in: 0...1000, step: 10, onEditingChanged: { editing in
+                                if editing { draggedDelay = controller.policy.delayMilliseconds }
+                                else { commitDelay() }
+                            })
                             .frame(maxWidth: 180)
                             .accessibilityLabel("Push duration in milliseconds")
-                        Text("\(current) ms").monospacedDigit().frame(minWidth: 65, alignment: .trailing)
+                        Text("\(draggedDelay ?? current) ms").monospacedDigit().frame(minWidth: 65, alignment: .trailing)
                     }
+                    .onDisappear(perform: commitDelay)
                 }
             }
             Section("Application") {
                 Picker("Show in", selection: $controller.presentation) {
                     ForEach(Presentation.allCases) { value in Text(value.label).tag(value) }
                 }
-                Toggle("Launch at login", isOn: Binding(
-                    get: { controller.loginStatus == .enabled || controller.loginStatus == .requiresApproval },
-                    set: controller.setLogin))
-                    .disabled(controller.changingLogin)
                 if controller.loginStatus == .requiresApproval {
-                    Button("Open Login Items", action: SMAppService.openSystemSettingsLoginItems)
+                    LabeledContent("Launch at login") {
+                        Text("Approval required").foregroundStyle(.secondary)
+                        Button("Open Login Items", action: SMAppService.openSystemSettingsLoginItems)
+                        Button("Remove") { controller.setLogin(false) }
+                            .disabled(controller.changingLogin)
+                    }
+                } else {
+                    Toggle("Launch at login", isOn: Binding(
+                        get: { controller.loginStatus == .enabled },
+                        set: { controller.setLogin($0) }))
+                        .disabled(controller.changingLogin)
                 }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func commitDelay() {
+        if let draggedDelay, controller.policy.delayMilliseconds != nil {
+            controller.policy.delayMilliseconds = draggedDelay
+        }
+        draggedDelay = nil
     }
 }

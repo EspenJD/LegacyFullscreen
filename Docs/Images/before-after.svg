@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1046" role="img" aria-labelledby="t d">
+  <title id="t">Standard macOS fullscreen compared with LegacyFullscreen</title>
+  <desc id="d">Illustration of one notched display, split at the camera. On the left, macOS fullscreen leaves a 33 point black strip above a 949 point window. On the right, LegacyFullscreen lets the 982 point window reach the top edge beside the camera.</desc>
+  <!-- One unit is one point on the measured 1512 × 982 pt display. Camera: x 663.5 to 848.5, 32 pt deep. -->
+  <defs>
+    <clipPath id="panel"><path d="M0 982V14A14 14 0 0 1 14 0H1498A14 14 0 0 1 1512 14V982Z"/></clipPath>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3a35c4"/><stop offset="1" stop-color="#2a1f8c"/></linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2a2099"/><stop offset="1" stop-color="#1d1464"/></linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1c1263"/><stop offset="1" stop-color="#120a40"/></linearGradient>
+  </defs>
+  <rect x="2" y="2" width="1556" height="1042" rx="36" fill="#000" stroke="#8892a3" stroke-width="3"/>
+  <g transform="translate(24 24)">
+    <g clip-path="url(#panel)">
+      <rect width="1512" height="982" fill="#2f35c4"/>
+      <g transform="translate(756 16)">
+        <circle r="1000" fill="#2d45d3"/>
+        <circle r="860" fill="#2558e4"/>
+        <circle r="730" fill="#1c6df3"/>
+        <circle r="610" fill="#1683fd"/>
+        <circle r="500" fill="#1a9dfd"/>
+        <circle r="400" fill="#25b8fb"/>
+        <circle r="310" fill="#3fd2f7"/>
+        <circle r="230" fill="#5ee8f1"/>
+        <circle r="160" fill="#8efbef"/>
+      </g>
+      <path d="M0 640C190 520 330 560 520 640S900 760 1090 640 1400 500 1512 540V982H0Z" fill="url(#far)"/>
+      <path d="M0 760C160 700 350 690 560 742S1010 800 1200 716 1430 640 1512 660V982H0Z" fill="url(#mid)"/>
+      <path d="M0 842C260 790 420 800 640 836S1130 880 1512 776V982H0Z" fill="url(#near)"/>
+      <path d="M756 32V982" stroke="#fff" stroke-width="5"/>
+    </g>
+    <rect x="-3" y="-3" width="759" height="36" fill="#000"/>
+    <path d="M657.5 -3V0A6 6 0 0 1 663.5 6V20A12 12 0 0 0 675.5 32H836.5A12 12 0 0 0 848.5 20V6A6 6 0 0 1 854.5 0V-3Z" fill="#000"/>
+    <circle cx="756" cy="15" r="5" fill="#26364f"/>
+    <g fill="#fff" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
+      <g font-size="46" font-weight="600">
+        <text x="50" y="92">33 pt gap</text>
+        <text x="1462" y="92" text-anchor="end">No gap</text>
+      </g>
+      <g font-size="68" font-weight="700">
+        <text x="50" y="872">macOS fullscreen</text>
+        <text x="810" y="872">LegacyFullscreen</text>
+      </g>
+      <g font-size="46">
+        <text x="50" y="936">Window 949 pt tall</text>
+        <text x="810" y="936">Window 982 pt tall</text>
+      </g>
+    </g>
+  </g>
+</svg>

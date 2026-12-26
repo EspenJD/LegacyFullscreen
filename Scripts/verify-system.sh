@@ -17,14 +17,13 @@ fi
 output="$PWD/.build/Verification"
 fixture="$output/StockWindowCheck.app"
 mkdir -p "$fixture/Contents/MacOS"
-# Launch Services can activate the fixture from a background terminal. Reuse
-# the test app's identifier, deliberately omitting its integration declaration.
+# Keep the independent fixture out of Preview's app-specific layout preferences.
 cat > "$fixture/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>com.EspenJD.LegacyFullscreen.Probe</string>
+    <key>CFBundleIdentifier</key><string>com.EspenJD.LegacyFullscreen.StockWindowCheck</string>
     <key>CFBundleExecutable</key><string>StockWindowCheck</string>
     <key>CFBundleName</key><string>Stock Window Check</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -46,4 +45,7 @@ report="$output/stock-window.log"
 env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" SHELL=/bin/zsh PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     /bin/zsh -lc 'exec /usr/bin/open -n -W --stdout "$1" --stderr "$1" "$2" --args "${@:3}"' check "$report" "$fixture" "$@"
 cat "$report"
+if [[ "${1:-}" == --controls ]]; then
+    grep -q '^CONTROLS shown=true hidden=true frameStable=true pointerStable=true$' "$report"
+fi
 grep -q '^PASS ' "$report"

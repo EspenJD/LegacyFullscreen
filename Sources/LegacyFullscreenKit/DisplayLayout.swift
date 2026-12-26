@@ -39,4 +39,15 @@ struct DisplayLayout: Equatable {
               proposal.width == bounds.width, missing >= inset, missing <= inset + 2 else { return nil }
         return bounds
     }
+
+    /// Preserve the original frame exactly unless a display was moved or removed.
+    /// Restore relative to its top-left corner, keeping the title bar reachable.
+    static func restoredFrame(_ frame: CGRect, from original: CGRect, to screen: CGRect,
+                              visible: CGRect) -> CGRect {
+        guard original != screen, !visible.isEmpty else { return frame }
+        let translated = frame.offsetBy(dx: screen.minX - original.minX, dy: screen.maxY - original.maxY)
+        let x = max(visible.minX, min(translated.minX, visible.maxX - frame.width))
+        let top = min(visible.maxY, max(translated.maxY, visible.minY + frame.height))
+        return CGRect(origin: CGPoint(x: x, y: top - frame.height), size: frame.size)
+    }
 }

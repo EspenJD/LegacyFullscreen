@@ -60,6 +60,13 @@ struct PolicyTests {
         policy.defaultMode = .exclude
         #expect(policy.mode(for: "other") == .exclude)
         #expect(policy.mode(for: "preview") == .protect)
+        #expect(policy.hasActiveLayouts)
+        #expect(!policy.extendsOrdinaryApps)
+        policy.overrides["editor"] = .extend
+        #expect(policy.extendsOrdinaryApps)
+        policy.enabled = false
+        #expect(!policy.hasActiveLayouts)
+        #expect(!policy.extendsOrdinaryApps)
     }
 
     @Test func preferencesRoundTripAndInvalidValues() throws {
@@ -86,6 +93,45 @@ struct PolicyTests {
         #expect(throws: DecodingError.self) { try FullscreenPolicy.load(from: defaults) }
     }
 
+    @Test @MainActor func aRelaunchBelongsToJustOneEligibleLaunch() throws {
+        let suite = "LegacyFullscreenTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "reopenFullscreen.v1"
+        defaults.set(["editor", "integrated", "excluded", "neverLaunched"], forKey: key)
+        let restoration = FullscreenRestoration(defaults: defaults)
+        defer { restoration.stop() }
+        var policy = FullscreenPolicy()
+        policy.enabled = false
+        restoration.update(policy)
+        #expect(defaults.stringArray(forKey: key)?.count == 4)
+        policy.enabled = true
+        policy.rememberFullscreen = true
+        policy.overrides = ["excluded": .exclude]
+        restoration.update(policy)
+        #expect(!restoration.consumeLaunch(for: "excluded", integrated: false))
+        #expect(!restoration.consumeLaunch(for: "integrated", integrated: true))
+        #expect(!restoration.consumeLaunch(for: "integrated", integrated: false))
+        #expect(restoration.consumeLaunch(for: "editor", integrated: false))
+        #expect(!restoration.consumeLaunch(for: "editor", integrated: false))
+        #expect(defaults.stringArray(forKey: key) == ["neverLaunched"])
+        policy.rememberFullscreen = false
+        restoration.update(policy)
+        #expect(defaults.object(forKey: key) == nil)
+    }
+
+    @Test func expiredRelaunchStopsBeforeConsultingAnotherApp() async {
+        do {
+            _ = try await WindowAccess.shared.setFullscreen(true, pid: 0, panel: .zero,
+                                                           deadline: .now - .milliseconds(1))
+            Issue.record("An expired request should fail")
+        } catch WindowControl.Failure.timedOut {
+            // The deadline check precedes even the first focused-window lookup.
+        } catch {
+            Issue.record("Unexpected error for an expired request: \(error)")
+        }
+    }
+
     @Test @MainActor func shortcutUsesPhysicalKeyAndUsualModifiers() throws {
         func event(_ flags: NSEvent.ModifierFlags, _ letter: String, _ code: UInt16) throws -> NSEvent {
             try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
@@ -101,5 +147,9 @@ struct PolicyTests {
         #expect(!shortcut.matches(try event([.command, .control], "f", 4)))
         #expect(!shortcut.matches(try event([.command, .control, .shift], "f", 3)))
         #expect(Shortcut(event: try event(.option, " ", 49))?.label == "⌥Space")
+        let shifted = try event([.control, .shift], "!", 18)
+        if shifted.characters(byApplyingModifiers: []) == "1" {
+            #expect(Shortcut(event: shifted)?.label == "⌃⇧1")
+        }
     }
 }

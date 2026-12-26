@@ -71,6 +71,14 @@ public struct FullscreenPolicy: Codable, Equatable, Sendable {
         enabled ? overrides[appID] ?? defaultMode : .exclude
     }
 
+    public var extendsOrdinaryApps: Bool {
+        enabled && (defaultMode == .extend || overrides.values.contains(.extend))
+    }
+
+    public var hasActiveLayouts: Bool {
+        enabled && (defaultMode != .exclude || overrides.values.contains { $0 != .exclude })
+    }
+
     func mode(for appID: String, requested: Bool) -> Mode {
         overrideGreenButton || requested ? mode(for: appID) : .exclude
     }
