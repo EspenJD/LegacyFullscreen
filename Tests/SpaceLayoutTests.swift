@@ -76,6 +76,10 @@ struct SpaceLayoutTests {
         #expect(WindowControl.belongsToPanel(panel.insetBy(dx: 50, dy: 90), panel: panel))
         #expect(!WindowControl.belongsToPanel(panel.offsetBy(dx: 1510, dy: 0), panel: panel))
         #expect(!WindowControl.belongsToPanel(.zero, panel: panel))
+        let lease = SpaceLease(space: 42, uuid: "A", tile: 43, pid: 7, window: 98, top: -33)
+        #expect(WindowFocus(pid: 7, window: 98, frame: panel).matches(lease))
+        #expect(!WindowFocus(pid: 7, window: 97, frame: panel.offsetBy(dx: 1512, dy: 0)).matches(lease))
+        #expect(!WindowFocus(pid: 8, window: 98, frame: panel).matches(lease))
     }
 
     @Test func shortcutRequestsExpireAndNeverSelectAnotherWindow() {

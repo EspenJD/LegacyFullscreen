@@ -107,8 +107,7 @@ final class Controller {
             case .toggle: self?.toggle()
             case .controls: self?.manager.revealControls()
             case .fullscreen:
-                do { try self?.manager.toggleFrontmostFullscreen() }
-                catch {
+                self?.manager.toggleFrontmostFullscreen { [weak self] error in
                     self?.issue = error.localizedDescription
                     self?.showSettings?()
                 }

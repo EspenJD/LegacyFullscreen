@@ -29,6 +29,11 @@ public final class FullscreenManager: NSObject {
     private var declined = Set<String>()
     private var activeSpace: UInt64?
     private var pending: FullscreenRequest?
+    private var trackingFocus = false
+    private var focus: WindowFocus?
+    private var focusCheck: Task<Void, Never>?
+    private var controlsCheck: Task<Void, Never>?
+    private var fullscreenCommand: Task<Void, Never>?
     private var toolbarLookup: Task<Void, Never>?
     private var detectedToolbar: (home: NativeSpaces.Home, id: CGWindowID)?
     private var edge: SystemTopEdge? {
@@ -70,6 +75,8 @@ public final class FullscreenManager: NSObject {
                            name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(changed),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshShortcutFocus),
+            name: WindowAccess.focusChanged, object: nil)
         changed()
     }
 
@@ -83,6 +90,7 @@ public final class FullscreenManager: NSObject {
                 || policy.overrideGreenButton != previous.overrideGreenButton else { return }
         if !policy.enabled || policy.defaultMode != previous.defaultMode || policy.overrides != previous.overrides {
             pending = nil
+            cancelCommands()
         }
         restoration.update(policy)
         declined.removeAll()
@@ -93,6 +101,8 @@ public final class FullscreenManager: NSObject {
         running = false
         pending = nil
         requestedSessions.removeAll()
+        cancelCommands()
+        refreshShortcutFocus()
         resetToolbarLookup()
         restoration.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -106,6 +116,7 @@ public final class FullscreenManager: NSObject {
     }
 
     public func refreshAccess() {
+        cancelCommands()
         if motionFilterFailed {
             motionFilterFailed = false
             didChange?()
@@ -120,26 +131,67 @@ public final class FullscreenManager: NSObject {
     /// global registration while those or excluded apps are frontmost.
     public var needsFullscreenHotKey: Bool {
         guard running, policy.enabled, let app = NSWorkspace.shared.frontmostApplication,
-              app.activationPolicy == .regular, native?.panel() != nil else { return false }
-        return shouldExtend(app)
+              app.activationPolicy == .regular, let panel = native?.panel(), shouldExtend(app) else { return false }
+        guard trackingFocus else { return true }
+        guard let focus, focus.pid == app.processIdentifier else { return false }
+        return WindowControl.belongsToPanel(focus.frame, panel: panel.bounds)
     }
 
     public var needsControlsHotKey: Bool {
-        running && policy.enabled && edge != nil &&
-            NSWorkspace.shared.frontmostApplication?.processIdentifier == edge?.lease.pid
+        guard running, policy.enabled, let edge,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == edge.lease.pid else { return false }
+        return !trackingFocus || focus?.matches(edge.lease) == true
     }
 
     public func revealControls() {
-        guard needsControlsHotKey else { return }
-        edge?.revealFromKeyboard()
+        guard needsControlsHotKey, let edge else { return }
+        guard trackingFocus else { edge.revealFromKeyboard(); return }
+        controlsCheck?.cancel()
+        controlsCheck = Task { [weak self, weak edge] in
+            guard let edge, let target = await WindowAccess.shared.focusedWindow(edge.lease.pid),
+                  !Task.isCancelled, self?.edge === edge, target.matches(edge.lease) else { return }
+            edge.revealFromKeyboard()
+        }
     }
 
-    public func toggleFrontmostFullscreen() throws {
-        guard running, let app = NSWorkspace.shared.frontmostApplication, shouldExtend(app) else { return }
-        if let request = try WindowControl.setFullscreen(nil, in: app) {
-            requested(request)
-        } else {
-            pending = nil
+    public func toggleFrontmostFullscreen(onError: @escaping (Error) -> Void) {
+        guard fullscreenCommand == nil, needsFullscreenHotKey,
+              let app = NSWorkspace.shared.frontmostApplication else { return }
+        fullscreenCommand = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.fullscreenCommand = nil } }
+            do {
+                let request = try await WindowControl.setFullscreen(nil, in: app)
+                guard !Task.isCancelled, let self, self.running, self.shouldExtend(app) else { return }
+                if let request { self.requested(request) } else { self.pending = nil }
+            } catch WindowControl.Failure.changed {
+                self?.refreshShortcutFocus()
+            } catch {
+                if !Task.isCancelled { onError(error) }
+            }
+        }
+    }
+
+    private func cancelCommands() {
+        fullscreenCommand?.cancel()
+        fullscreenCommand = nil
+        controlsCheck?.cancel()
+        controlsCheck = nil
+    }
+
+    @objc private func refreshShortcutFocus() {
+        let app = NSWorkspace.shared.frontmostApplication
+        let shouldTrack = running && policy.enabled && NSScreen.screens.count > 1 &&
+            WindowControl.granted && app?.activationPolicy == .regular && app.map(shouldExtend) == true
+        guard shouldTrack || trackingFocus else { return }
+        trackingFocus = shouldTrack
+        let pid = shouldTrack ? app?.processIdentifier : nil
+        if focus?.pid != pid { focus = nil }
+        focusCheck?.cancel()
+        focusCheck = Task { [weak self] in
+            let next = await WindowAccess.shared.observeFocus(of: pid)
+            guard !Task.isCancelled, let self else { return }
+            self.focus = next
+            self.shortcutsDidChange?()
         }
     }
 
@@ -158,6 +210,7 @@ public final class FullscreenManager: NSObject {
 
     @objc private func changed() {
         guard running else { return }
+        refreshShortcutFocus()
         resetToolbarLookup()
         settling?.cancel()
         settling = nil
@@ -393,11 +446,7 @@ public final class FullscreenManager: NSObject {
         guard policy.mode(for: app.bundleIdentifier ?? "") == .extend,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
         // The included windows resize during AppKit's transition and own their toolbar.
-        if let url = app.bundleURL,
-           Bundle(url: url)?.object(forInfoDictionaryKey: "LegacyFullscreenIntegrationVersion") as? Int == 1 {
-            return false
-        }
-        return true
+        return !WindowControl.isIntegrated(app)
     }
 
     private func updateEdge(space: UInt64?, panel: NativeSpaces.Panel?, native: NativeSpaces) {

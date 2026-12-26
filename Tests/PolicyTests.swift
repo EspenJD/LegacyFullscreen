@@ -93,6 +93,33 @@ struct PolicyTests {
         #expect(throws: DecodingError.self) { try FullscreenPolicy.load(from: defaults) }
     }
 
+    @Test @MainActor func aRelaunchBelongsToJustOneEligibleLaunch() throws {
+        let suite = "LegacyFullscreenTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "reopenFullscreen.v1"
+        defaults.set(["editor", "integrated", "excluded", "neverLaunched"], forKey: key)
+        let restoration = FullscreenRestoration(defaults: defaults)
+        defer { restoration.stop() }
+        var policy = FullscreenPolicy()
+        policy.enabled = false
+        restoration.update(policy)
+        #expect(defaults.stringArray(forKey: key)?.count == 4)
+        policy.enabled = true
+        policy.rememberFullscreen = true
+        policy.overrides = ["excluded": .exclude]
+        restoration.update(policy)
+        #expect(!restoration.consumeLaunch(for: "excluded", integrated: false))
+        #expect(!restoration.consumeLaunch(for: "integrated", integrated: true))
+        #expect(!restoration.consumeLaunch(for: "integrated", integrated: false))
+        #expect(restoration.consumeLaunch(for: "editor", integrated: false))
+        #expect(!restoration.consumeLaunch(for: "editor", integrated: false))
+        #expect(defaults.stringArray(forKey: key) == ["neverLaunched"])
+        policy.rememberFullscreen = false
+        restoration.update(policy)
+        #expect(defaults.object(forKey: key) == nil)
+    }
+
     @Test @MainActor func shortcutUsesPhysicalKeyAndUsualModifiers() throws {
         func event(_ flags: NSEvent.ModifierFlags, _ letter: String, _ code: UInt16) throws -> NSEvent {
             try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
